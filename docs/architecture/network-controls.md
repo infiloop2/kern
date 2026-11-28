@@ -141,8 +141,10 @@ and 2048-task service limit. The wire and decoded-output cap is the smaller of
 1 GiB and one sixteenth of physical RAM. Only one request or WebSocket message
 over 256 KiB may buffer at once; smaller provider prompts can use the remaining
 connections. Chunked and compressed requests reserve the large-body slot even
-when their wire size is small. Admission also requires available RAM of at
-least eight times the cap to allow for decoding, parsing and temporary copies.
+when their wire size is small. When the slot is acquired, the proxy adds available RAM
+and free swap, keeps 64 MiB of headroom, and allows up to one body byte per
+eight remaining bytes for decoding, parsing and temporary copies. Both wire
+and decoded bytes must fit this budget and the physical-RAM cap.
 This is an estimate, not a memory reservation or a guarantee against other
 processes consuming memory. A host with 2 GiB usable RAM has a 128 MiB cap;
 1 GiB inspection requires at least 16 GiB usable RAM. Excess large requests
