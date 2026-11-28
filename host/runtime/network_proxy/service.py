@@ -43,7 +43,7 @@ from host.constants import LOOPBACK, PROXY_PORT
 from host.network_integrations import runtime as integrations
 from host.network_integrations.base import ResponseRewrite
 from host.runtime.core.network_policy import load_policy
-from host.runtime.core.body_limits import INSPECTION_BODY_LIMIT
+from host.runtime.core.body_limits import INSPECTION_BODY_LIMIT, InspectionLimitExceeded, request_inspection_limit
 from host.runtime.core.peer_identity import tcp_peer_thread_id
 from host.runtime.core.state import (
     append_network_event,
@@ -96,33 +96,34 @@ LARGE_BODY_SLOTS = threading.BoundedSemaphore(MAX_LARGE_BODIES)
 METERED_RESPONSE_SLOTS = threading.BoundedSemaphore(MAX_METERED_RESPONSES)
 
 
-def large_body_memory_denial() -> str | None:
-    """Reject under memory pressure before buffering, decoding or parsing.
-
-    Linux MemAvailable excludes swap and estimates reclaimable memory. The
-    eight-times allowance covers inspection copies; it is not reserved RAM.
-    """
+def large_body_budget() -> tuple[int, str | None]:
+    """Bound the one active inspection using available RAM and all free swap."""
     try:
         with open("/proc/meminfo") as handle:
+            memory: dict[str, int] = {}
             for line in handle:
-                if line.startswith("MemAvailable:"):
-                    available = int(line.split()[1]) * 1024
-                    if available < 0:
-                        return "large_body_memory_unavailable"
-                    return None if available >= 8 * MAX_BODY_BYTES > 0 else "large_body_memory_low"
-    except (OSError, ValueError, IndexError):
-        pass
-    return "large_body_memory_unavailable"
+                key, _, value = line.partition(":")
+                if key in ("MemAvailable", "SwapFree"):
+                    memory[key] = int(value.split()[0]) * 1024
+        available, swap_free = memory["MemAvailable"], memory["SwapFree"]
+        if available < 0 or swap_free < 0:
+            return 0, "large_body_memory_unavailable"
+        # Keep 64 MiB of headroom and allow eight working bytes per body byte.
+        budget = min(MAX_BODY_BYTES, (available + swap_free - 64 * 1024**2) // 8)
+        if budget <= 0:
+            return 0, "large_body_memory_low"
+        return budget, None
+    except (OSError, ValueError, KeyError, IndexError):
+        return 0, "large_body_memory_unavailable"
 
 
-def acquire_large_body_slot() -> str | None:
-    """Reserve inspection capacity, or return a fixed, non-sensitive denial code."""
+def acquire_large_body_slot() -> tuple[int, str | None]:
     if not LARGE_BODY_SLOTS.acquire(blocking=False):
-        return "large_body_slots_busy"
-    denial = large_body_memory_denial()
+        return 0, "large_body_slots_busy"
+    budget, denial = large_body_budget()
     if denial is not None:
         LARGE_BODY_SLOTS.release()
-    return denial
+    return budget, denial
 
 
 def _is_public_ip(ip: str) -> bool:
@@ -335,6 +336,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
         upstream_tls = None
         large_body_slot = False
         metered_response_slot = False
+        budget_token = None
         try:
             client_tls.settimeout(IDLE_TIMEOUT)
             reader = SocketReader(client_tls)
@@ -373,7 +375,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             if ("chunked" in header_map.get("transfer-encoding", "").lower()
                     or body_length > LARGE_BODY_THRESHOLD
                     or content_encoding not in {"", "identity"}):
-                capacity_reason = acquire_large_body_slot()
+                budget, capacity_reason = acquire_large_body_slot()
                 if capacity_reason is not None:
                     append_network_event(protocol, method, host, port, path, query, False, capacity_reason)
                     response_head = (
@@ -387,7 +389,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     )
                     return
                 large_body_slot = True
+                budget_token = request_inspection_limit.set(budget)
             body, body_deny = read_body(reader, headers)
+            if body_deny == "large_body_memory_low":
+                raise InspectionLimitExceeded
             policy, policy_error = _policy_load_denial()
             guard_denial = (
                 body_deny
@@ -478,6 +483,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 websocket=is_websocket,
             )
             body = b""  # the request no longer needs its buffered copy
+            if budget_token is not None:
+                request_inspection_limit.reset(budget_token)
+                budget_token = None
             if large_body_slot:
                 LARGE_BODY_SLOTS.release()
                 large_body_slot = False
@@ -521,9 +529,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 initial_client_bytes=reader.drain(),
                 initial_upstream_bytes=upstream_reader.drain(),
             )
+        except InspectionLimitExceeded:
+            append_network_event(protocol, method, host, port, path, query, False, "large_body_memory_low")
+            client_tls.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\nlarge_body_memory_low")
         except OSError:
             pass
         finally:
+            if budget_token is not None:
+                request_inspection_limit.reset(budget_token)
             if metered_response_slot:
                 METERED_RESPONSE_SLOTS.release()
             if large_body_slot:
@@ -688,16 +701,22 @@ def read_body(reader: Any, headers: list[tuple[str, str]]) -> tuple[bytes, str |
         return b"", "request_body_malformed"
     if length > MAX_BODY_BYTES:
         return b"", "request_body_too_large"
+    budget = request_inspection_limit.get()
+    if budget is not None and length > budget:
+        return b"", "large_body_memory_low"
     return reader.read(length), None
 
 
 def read_chunked_body(reader: Any) -> tuple[bytes, str | None]:
     body = bytearray()
+    budget = request_inspection_limit.get()
     while True:
         size_line = reader.readline(MAX_HEADER_BYTES)
         try:
             size = int(size_line.split(b";")[0].strip() or b"0", 16)
         except ValueError:
+            return b"", "request_body_malformed"
+        if size < 0:
             return b"", "request_body_malformed"
         if size == 0:
             while True:  # consume optional trailers up to the blank line
@@ -707,6 +726,8 @@ def read_chunked_body(reader: Any) -> tuple[bytes, str | None]:
             return bytes(body), None
         if len(body) + size > MAX_BODY_BYTES:
             return b"", "request_body_too_large"
+        if budget is not None and len(body) + size > budget:
+            return b"", "large_body_memory_low"
         body.extend(reader.read(size))
         reader.read(2)  # CRLF after each chunk
 
@@ -843,6 +864,7 @@ class WebSocketClientGuard:
         self._message = bytearray()
         self._frames: list[bytes] = []  # raw frames of the in-progress message
         self._fragmented = False
+        self._message_budget = MAX_BODY_BYTES
         self._large_body_slot = False
         self._large_message_ready_to_release = False
         self._large_message_deadline: float | None = None
@@ -947,11 +969,13 @@ class WebSocketClientGuard:
             raise WebSocketDenied("websocket_uninspectable")
         buffered_payload = max(0, min(length, len(buffer) - offset - 4))
         if opcode in (0x0, 0x1, 0x2) and len(self._message) + buffered_payload > LARGE_BODY_THRESHOLD and not self._large_body_slot:
-            capacity_denial = acquire_large_body_slot()
+            self._message_budget, capacity_denial = acquire_large_body_slot()
             if capacity_denial is not None:
                 raise WebSocketDenied(capacity_denial)
             self._large_body_slot = True
             self._large_message_deadline = time.monotonic() + LARGE_MESSAGE_TIMEOUT
+        if opcode < 0x8 and self._large_body_slot and len(self._message) + length > self._message_budget:
+            raise WebSocketDenied("large_body_memory_low")
         total = offset + 4 + length
         if len(buffer) < total:
             return None

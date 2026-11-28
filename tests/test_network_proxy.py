@@ -191,25 +191,39 @@ class RequestBodyLimitTests(unittest.TestCase):
 
     def test_memory_pressure_releases_slot_before_buffering(self) -> None:
         slots = MagicMock()
-        for available, denial in ((63, "large_body_memory_low"), (64, None)):
+        for available, denial in ((65536, "large_body_memory_low"), (65600, None)):
             slots.reset_mock()
             with (
                 self.subTest(available=available),
                 patch.object(network_proxy, "LARGE_BODY_SLOTS", slots),
                 patch.object(network_proxy, "MAX_BODY_BYTES", 8192),
-                patch("builtins.open", mock_open(read_data=f"MemAvailable: {available} kB\n")),
+                patch("builtins.open", mock_open(read_data=f"MemAvailable: {available} kB\nSwapFree: 0 kB\n")),
             ):
-                self.assertEqual(network_proxy.acquire_large_body_slot(), denial)
+                self.assertEqual(network_proxy.acquire_large_body_slot()[1], denial)
                 slots.acquire.assert_called_once_with(blocking=False)
                 self.assertEqual(slots.release.call_count, 0 if denial is None else 1)
         with patch("builtins.open", side_effect=OSError):
-            self.assertEqual(network_proxy.large_body_memory_denial(), "large_body_memory_unavailable")
+            self.assertEqual(network_proxy.large_body_budget()[1], "large_body_memory_unavailable")
+
+    def test_free_swap_receives_full_credit_within_physical_host_cap(self) -> None:
+        mib = 1024**2
+        for free_swap_mib, expected_budget in ((0, 8), (64, 16), (6144, 119)):
+            with (
+                self.subTest(free_swap_mib=free_swap_mib),
+                patch.object(network_proxy, "MAX_BODY_BYTES", 119 * mib),
+                patch("builtins.open", mock_open(read_data=(
+                    f"MemAvailable: 131072 kB\nSwapTotal: 6291456 kB\nSwapFree: {free_swap_mib * 1024} kB\n"
+                ))),
+            ):
+                self.assertEqual(network_proxy.large_body_budget(), (expected_budget * mib, None))
 
     def test_memory_failures_are_classified_and_release_slots(self) -> None:
         for content, expected in (
-            ("MemAvailable: 0 kB\n", "large_body_memory_low"),
+            ("MemAvailable: 0 kB\nSwapFree: 0 kB\n", "large_body_memory_low"),
             ("MemAvailable: invalid kB\n", "large_body_memory_unavailable"),
             ("MemAvailable: -1 kB\n", "large_body_memory_unavailable"),
+            ("MemAvailable: 1024 kB\n", "large_body_memory_unavailable"),
+            ("MemAvailable: 1024 kB\nSwapFree: -1 kB\n", "large_body_memory_unavailable"),
             ("MemTotal: 1024 kB\n", "large_body_memory_unavailable"),
         ):
             slots = MagicMock()
@@ -218,8 +232,40 @@ class RequestBodyLimitTests(unittest.TestCase):
                 patch.object(network_proxy, "LARGE_BODY_SLOTS", slots),
                 patch("builtins.open", mock_open(read_data=content)),
             ):
-                self.assertEqual(network_proxy.acquire_large_body_slot(), expected)
+                self.assertEqual(network_proxy.acquire_large_body_slot()[1], expected)
                 slots.release.assert_called_once_with()
+
+    def test_plain_request_fits_with_850_mib_available_on_small_host(self) -> None:
+        body = b"x" * (300 * 1024)
+        reader = MagicMock()
+        reader.read.return_value = body
+        with (
+            patch.object(network_proxy, "MAX_BODY_BYTES", 119 * 1024**2),
+            patch("builtins.open", mock_open(read_data="MemAvailable: 870400 kB\nSwapFree: 0 kB\n")),
+            patch.object(network_proxy, "SocketReader", return_value=reader),
+            patch.object(network_proxy, "read_request_head", return_value=(
+                "POST", "/upload", [("Host", "example.com"), ("Content-Length", str(len(body)))],
+            )),
+            patch.object(network_proxy, "_policy_load_denial", return_value=({}, None)),
+            patch.object(network_proxy, "request_denial_reason", return_value="test_stop") as inspect,
+            patch.object(network_proxy, "append_network_event"),
+        ):
+            network_proxy.ProxyHandler._serve_tls_request(MagicMock(), "example.com", 443, MagicMock())
+        self.assertEqual(inspect.call_args.args[-1], body)
+        self.assertIsNone(body_limits.request_inspection_limit.get())
+
+    def test_request_budget_bounds_wire_and_decoded_growth(self) -> None:
+        token = body_limits.request_inspection_limit.set(8)
+        self.addCleanup(body_limits.request_inspection_limit.reset, token)
+        for headers in ([("Content-Length", "9")], [("Transfer-Encoding", "chunked")]):
+            reader = MagicMock()
+            reader.readline.return_value = b"9\r\n"
+            self.assertEqual(network_proxy.read_body(reader, headers), (b"", "large_body_memory_low"))
+            reader.read.assert_not_called()
+        for encoding, compress in (("gzip", gzip.compress), ("deflate", zlib.compress)):
+            self.assertEqual(network_policy.decode_body(compress(b"x" * 8), encoding), b"x" * 8)
+            with self.assertRaises(body_limits.InspectionLimitExceeded):
+                network_policy.decode_body(compress(b"x" * 9), encoding)
 
     def test_socket_reader_preserves_unconsumed_bytes_across_reads(self) -> None:
         sock = MagicMock()
@@ -245,7 +291,7 @@ class RequestBodyLimitTests(unittest.TestCase):
 class ProxyCapacityTests(unittest.TestCase):
     def setUp(self) -> None:
         # Capacity/framing regressions do not depend on the test host's load.
-        memory = patch.object(network_proxy, "large_body_memory_denial", return_value=None)
+        memory = patch.object(network_proxy, "large_body_budget", return_value=(network_proxy.MAX_BODY_BYTES, None))
         memory.start()
         self.addCleanup(memory.stop)
 
@@ -254,7 +300,7 @@ class ProxyCapacityTests(unittest.TestCase):
 
         guidance = {reason.code: reason.guidance for reason in PROXY_DENIAL_REASONS}
         for reason in ("large_body_memory_low", "large_body_memory_unavailable"):
-            with self.subTest(reason=reason), patch.object(network_proxy, "large_body_memory_denial", return_value=reason):
+            with self.subTest(reason=reason), patch.object(network_proxy, "large_body_budget", return_value=(0, reason)):
                 client = MagicMock()
                 with (
                     patch.object(network_proxy, "SocketReader"),
@@ -279,6 +325,40 @@ class ProxyCapacityTests(unittest.TestCase):
         for code in ("large_body_memory_low", "large_body_memory_unavailable", "large_body_slots_busy"):
             self.assertNotIn("four", guidance[code])
             self.assertIn("reconnect before retrying", guidance[code])
+
+    def test_compressed_request_over_memory_budget_returns_503(self) -> None:
+        client = MagicMock()
+        body = gzip.compress(b"x" * 2048)
+        reader = MagicMock()
+        reader.read.return_value = body
+        headers = [("Host", "example.com"), ("Content-Encoding", "gzip"), ("Content-Length", str(len(body)))]
+        with (
+            patch.object(network_proxy, "large_body_budget", return_value=(1024, None)),
+            patch.object(network_proxy, "SocketReader", return_value=reader),
+            patch.object(network_proxy, "read_request_head", return_value=("POST", "/upload", headers)),
+            patch.object(network_proxy, "_policy_load_denial", return_value=({}, None)),
+            patch.object(network_proxy, "request_denial_reason", side_effect=lambda *args: network_policy.decode_body(args[-1], "gzip")),
+            patch.object(network_proxy, "append_network_event") as event,
+        ):
+            network_proxy.ProxyHandler._serve_tls_request(MagicMock(), "example.com", 443, client)
+        self.assertEqual(event.call_args.args[-1], "large_body_memory_low")
+        self.assertTrue(client.sendall.call_args.args[0].startswith(b"HTTP/1.1 503 "))
+        self.assertIsNone(body_limits.request_inspection_limit.get())
+
+    def test_fragmented_message_exceeding_available_budget_releases_slot(self) -> None:
+        inspect = MagicMock(return_value=None)
+        guard = network_proxy.WebSocketClientGuard(inspect)
+        with (
+            patch.object(network_proxy, "LARGE_BODY_THRESHOLD", 4),
+            patch.object(network_proxy, "large_body_budget", return_value=(8, None)),
+            patch.object(network_proxy, "LARGE_BODY_SLOTS") as slots,
+        ):
+            self.assertEqual(guard.feed(masked_frame(b"12345", fin=False)), b"")
+            with self.assertRaises(network_proxy.WebSocketDenied) as caught:
+                guard.feed(masked_frame(b"6789", opcode=0))
+            self.assertEqual(caught.exception.code, "large_body_memory_low")
+            slots.release.assert_called_once_with()
+        inspect.assert_not_called()
 
     def test_proxy_has_room_for_all_admitted_runtime_pools(self) -> None:
         from host.runtime.agent_runtime.orchestrator import TURN_LIMIT_PER_RUNTIME

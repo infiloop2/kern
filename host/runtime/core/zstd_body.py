@@ -9,6 +9,8 @@ from __future__ import annotations
 import ctypes
 from functools import lru_cache
 
+from host.runtime.core.body_limits import InspectionLimitExceeded
+
 
 # Grok emits one frame. Allow a small concatenation margin, but bound work
 # independently of decoded bytes: empty and skippable frames emit no output.
@@ -32,6 +34,8 @@ def _library() -> ctypes.CDLL | None:
         lib.ZSTD_DCtx_setParameter.restype = ctypes.c_size_t
         lib.ZSTD_decompressStream.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Buffer), ctypes.POINTER(_Buffer)]
         lib.ZSTD_decompressStream.restype = ctypes.c_size_t
+        lib.ZSTD_getErrorCode.argtypes = [ctypes.c_size_t]
+        lib.ZSTD_getErrorCode.restype = ctypes.c_int
         lib.ZSTD_isError.argtypes = [ctypes.c_size_t]
         lib.ZSTD_isError.restype = ctypes.c_uint
         return lib
@@ -50,7 +54,8 @@ def decompress(body: bytes, limit: int) -> bytes | None:
     try:
         # Stable ZSTD_d_windowLogMax=100. Bound decoder memory separately
         # from emitted output; reject frames advertising enormous windows.
-        if lib.ZSTD_isError(lib.ZSTD_DCtx_setParameter(context, 100, 27)):
+        window_log = min(27, max(10, (limit - 1).bit_length()))
+        if lib.ZSTD_isError(lib.ZSTD_DCtx_setParameter(context, 100, window_log)):
             return None
         # Borrow immutable bytes storage; c_char_p retains its owner for the
         # entire decode. libzstd reads this buffer using the explicit length,
@@ -65,11 +70,14 @@ def decompress(body: bytes, limit: int) -> bytes | None:
             previous = incoming.pos
             remaining = lib.ZSTD_decompressStream(context, ctypes.byref(outgoing), ctypes.byref(incoming))
             if lib.ZSTD_isError(remaining):
+                # ZSTD_error_frameParameter_windowTooLarge (stable ABI).
+                if window_log < 27 and lib.ZSTD_getErrorCode(remaining) == 16:
+                    raise InspectionLimitExceeded
                 return None
             if outgoing.pos:
                 decoded.extend(ctypes.string_at(output, outgoing.pos))
             if len(decoded) > limit:
-                return None
+                raise InspectionLimitExceeded
             if remaining == 0:
                 frames += 1
                 if incoming.pos == incoming.size:

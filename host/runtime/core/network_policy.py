@@ -24,7 +24,7 @@ from urllib.parse import unquote
 from host.config import parse_network_controls
 from host.runtime.core.state import network_policy_record
 from host.runtime.core import zstd_body
-from host.runtime.core.body_limits import INSPECTION_BODY_LIMIT
+from host.runtime.core.body_limits import INSPECTION_BODY_LIMIT, InspectionLimitExceeded, request_inspection_limit
 
 # Matches the proxy's MAX_BODY_BYTES: decompressed output is capped so a
 # decompression bomb cannot exhaust the proxy's memory.
@@ -122,54 +122,62 @@ def decode_body(body: bytes, content_encoding: str) -> bytes | None:
     encoding = content_encoding.strip().lower()
     if encoding in ("", "identity"):
         return body
-    if encoding == "gzip":
-        return _bounded_gzip_decompress(body)
-    if encoding in ("deflate", "zlib"):
-        return _bounded_zlib_decompress(body)
-    if encoding == "zstd":
-        return zstd_body.decompress(body, MAX_DECODED_BODY_BYTES)
+    budget = request_inspection_limit.get()
+    limit = MAX_DECODED_BODY_BYTES if budget is None else min(budget, MAX_DECODED_BODY_BYTES)
+    try:
+        if encoding == "gzip":
+            return _bounded_gzip_decompress(body, limit)
+        if encoding in ("deflate", "zlib"):
+            return _bounded_zlib_decompress(body, limit)
+        if encoding == "zstd":
+            return zstd_body.decompress(body, limit)
+    except InspectionLimitExceeded:
+        if limit < MAX_DECODED_BODY_BYTES:
+            raise
     return None
 
 
-def _bounded_gzip_decompress(body: bytes) -> bytes | None:
+def _bounded_gzip_decompress(body: bytes, limit: int) -> bytes | None:
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(body)) as handle:
-            return _read_decoded_limited(handle)
+            return _read_decoded_limited(handle, limit)
     except (EOFError, OSError, zlib.error):
         return None
 
 
-def _bounded_zlib_decompress(body: bytes) -> bytes | None:
+def _bounded_zlib_decompress(body: bytes, limit: int) -> bytes | None:
     decoder = zlib.decompressobj()
     decoded = bytearray()
     try:
         for offset in range(0, len(body), 64 * 1024):
             chunk = body[offset : offset + 64 * 1024]
             while chunk:
-                remaining = MAX_DECODED_BODY_BYTES - len(decoded) + 1
+                remaining = limit - len(decoded) + 1
                 if remaining <= 0:
                     return None
                 decoded.extend(decoder.decompress(chunk, remaining))
-                if len(decoded) > MAX_DECODED_BODY_BYTES:
-                    return None
+                if len(decoded) > limit:
+                    raise InspectionLimitExceeded
                 chunk = decoder.unconsumed_tail
-        decoded.extend(decoder.flush(MAX_DECODED_BODY_BYTES - len(decoded) + 1))
+        decoded.extend(decoder.flush())
     except zlib.error:
         return None
-    if len(decoded) > MAX_DECODED_BODY_BYTES or not decoder.eof:
+    if len(decoded) > limit:
+        raise InspectionLimitExceeded
+    if not decoder.eof:
         return None
     return bytes(decoded)
 
 
-def _read_decoded_limited(handle: Any) -> bytes | None:
+def _read_decoded_limited(handle: Any, limit: int) -> bytes | None:
     decoded = bytearray()
     while True:
-        remaining = MAX_DECODED_BODY_BYTES - len(decoded) + 1
+        remaining = limit - len(decoded) + 1
         if remaining <= 0:
             return None
         chunk = handle.read(min(64 * 1024, remaining))
         if not chunk:
             return bytes(decoded)
         decoded.extend(chunk)
-        if len(decoded) > MAX_DECODED_BODY_BYTES:
-            return None
+        if len(decoded) > limit:
+            raise InspectionLimitExceeded
