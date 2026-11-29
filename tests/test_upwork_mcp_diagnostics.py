@@ -10,7 +10,7 @@ from host.runtime.core.host_errors import _safe_context
 from host.runtime.tools import tools_host
 from host.tools import upwork
 from host.tools.shared.web import ProviderWarning
-from host.tools.upwork import mcp_http
+from host.tools.shared import mcp_http
 import test_tools_upwork as fixtures
 
 
