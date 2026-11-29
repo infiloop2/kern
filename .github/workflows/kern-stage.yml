@@ -46,6 +46,7 @@ on:
           - sec_edgar
           - trustmrr
           - twitter
+          - tradingview
           - upwork
           - web_fetch
           - x_ads

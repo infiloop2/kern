@@ -15,10 +15,10 @@ from host.tools.host_api import ApprovalRecord, HostAPI, StoredCredential
 from host.tools.json_types import JSONObject
 from host.tools.manifest import protect_inputs, guarded_input, validated_input, DataSummary, DataSummaryCard, DataSummaryLink, SetupStep, ToolManifest
 from host.tools.results import ActionExecuted, ActionFailed, ActionPendingApproval, ApprovalExecuted
-from host.tools.upwork.mcp_http import MCPConnection, MCPResponseError, result_text as _text
+from host.tools.shared.mcp_http import MCPConnection, MCPResponseError, result_text as _text
 from host.tools.shared.oauth2 import IntegrationReconnectRequired
 from host.tools.shared.web import ProviderWarning, WebRequestError
-from host.tools.upwork.oauth import UpworkOAuth, RECONNECT
+from host.tools.upwork.oauth import UpworkOAuth, RECONNECT, ENDPOINT
 from host.tools.upwork import validation
 from host.tools.upwork.responses import structured_result, redact_json, redact_text, response_object
 from host.tools.upwork.actions import OPERATIONS, ACCOUNT_READS, ACTIONS, ACTION_IDS
@@ -490,7 +490,7 @@ class UpworkTool:
     def _connect(self, api: HostAPI):
         deadline = time.monotonic() + 210
         credential = self.credentials.connected(api)
-        client = MCPConnection(cast(str, credential["secret"]["access_token"]), deadline=deadline)
+        client = MCPConnection(cast(str, credential["secret"]["access_token"]), endpoint=ENDPOINT, deadline=deadline)
         try:
             client.initialize()
             yield credential, client

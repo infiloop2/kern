@@ -6,7 +6,7 @@ from contextlib import contextmanager
 import unittest
 from unittest.mock import Mock, patch
 
-from host.tools.upwork import mcp_http
+from host.tools.shared import mcp_http
 from host.tools.shared.web import WebRequestError
 
 
@@ -56,7 +56,7 @@ class MCPHTTPTests(unittest.TestCase):
         def respond(method, url, **kwargs):
             payload = json.loads(kwargs["data"])
             requests.append((payload, dict(kwargs["headers"])))
-            self.assertEqual(url, "https://mcp.upwork.com/mcp")
+            self.assertEqual(url, "https://mcp.example/mcp")
             self.assertEqual(kwargs["timeout"], 30)
             self.assertEqual(kwargs["headers"]["User-Agent"], "Kern/v1")
             if payload["method"] == "initialize":
@@ -70,7 +70,7 @@ class MCPHTTPTests(unittest.TestCase):
             yield io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": {"content": []}}).encode()), {"content-type": "application/json"}
 
         with patch.object(mcp_http, "open_response_stream", side_effect=respond):
-            connection = mcp_http.MCPConnection("PRIVATE_TOKEN")
+            connection = mcp_http.MCPConnection("PRIVATE_TOKEN", endpoint="https://mcp.example/mcp")
             connection.initialize()
             self.assertEqual(connection.call("reviewed_read", {}), {"content": []})
         self.assertEqual(len(requests), 3)
@@ -80,7 +80,7 @@ class MCPHTTPTests(unittest.TestCase):
             self.assertNotIn("PRIVATE_TOKEN", json.dumps(payload))
 
     def test_missing_or_malformed_content_is_not_success(self):
-        connection = mcp_http.MCPConnection("token")
+        connection = mcp_http.MCPConnection("token", endpoint="https://mcp.example/mcp")
         for result in ({}, {"content": [{}]}, {"content": [{"type": "unknown"}]}, {"content": [{"type": "image"}]}, {"content": [{"type": "resource", "resource": {}}]}, {"structuredContent": {}}, {"content": None}, {"content": [{"type": "text"}]}, {"content": [], "isError": "false"}):
             with self.subTest(result=result), patch.object(connection, "request", return_value=result), self.assertRaises(RuntimeError):
                 connection.call("fixed_read", {})
@@ -99,11 +99,11 @@ class MCPHTTPTests(unittest.TestCase):
     def test_failed_call_is_not_replayed(self):
         with patch.object(mcp_http, "open_response_stream", side_effect=WebRequestError("redacted", status=404)) as request:
             with self.assertRaises(WebRequestError):
-                mcp_http.MCPConnection("token").call("reviewed_write", {})
+                mcp_http.MCPConnection("token", endpoint="https://mcp.example/mcp").call("reviewed_write", {})
         request.assert_called_once()
 
     def test_error_tool_result_is_redacted(self):
-        connection = mcp_http.MCPConnection("token")
+        connection = mcp_http.MCPConnection("token", endpoint="https://mcp.example/mcp")
         with patch.object(connection, "request", return_value={"isError": True, "content": [{"text": "PRIVATE"}]}):
             with self.assertRaisesRegex(RuntimeError, "provider request failed") as error:
                 connection.call("reviewed_read", {})
@@ -133,13 +133,13 @@ class MCPHTTPTests(unittest.TestCase):
 
     def test_session_delete_is_once_and_cleanup_failure_does_not_replay(self):
         for failure in (None, WebRequestError("redacted", status=405), OSError("timeout")):
-            connection = mcp_http.MCPConnection("token")
+            connection = mcp_http.MCPConnection("token", endpoint="https://mcp.example/mcp")
             connection.headers["Mcp-Session-Id"] = "session-one"
             with patch.object(mcp_http, "_request_bytes_and_headers", side_effect=failure) as request:
                 connection.close()
                 connection.close()
             request.assert_called_once()
-            self.assertEqual(request.call_args.args, ("DELETE", mcp_http.ENDPOINT))
+            self.assertEqual(request.call_args.args, ("DELETE", "https://mcp.example/mcp"))
             self.assertEqual(request.call_args.kwargs["headers"]["Mcp-Session-Id"], "session-one")
 
     def test_trickling_json_obeys_wall_clock_and_updates_socket_timeout(self):
@@ -154,7 +154,7 @@ class MCPHTTPTests(unittest.TestCase):
         def respond(*args, **kwargs):
             yield stream, {"content-type": "application/json"}
         with patch.object(mcp_http.time, "monotonic", side_effect=lambda: clock[0]), patch.object(mcp_http, "open_response_stream", side_effect=respond):
-            connection = mcp_http.MCPConnection("token")
+            connection = mcp_http.MCPConnection("token", endpoint="https://mcp.example/mcp")
             with self.assertRaisesRegex(RuntimeError, "deadline expired"):
                 connection.call("fixed_read", {})
         self.assertEqual([call.args[0] for call in stream.fp.raw._sock.settimeout.call_args_list], [30, 10])
@@ -167,7 +167,7 @@ class MCPHTTPTests(unittest.TestCase):
             payload = json.loads(kwargs["data"])
             yield io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": payload["id"], "result": {"content": []}}).encode()), {"content-type": "application/json"}
         with patch.object(mcp_http.time, "monotonic", side_effect=lambda: clock[0]), patch.object(mcp_http, "open_response_stream", side_effect=respond) as request:
-            connection = mcp_http.MCPConnection("token", deadline=210)
+            connection = mcp_http.MCPConnection("token", endpoint="https://mcp.example/mcp", deadline=210)
             connection.call("upwork__get_preview", {})
             clock[0] = 211
             with self.assertRaisesRegex(RuntimeError, "deadline expired"):

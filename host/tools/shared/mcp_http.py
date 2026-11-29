@@ -1,4 +1,4 @@
-"""Bounded, request-only Streamable HTTP for Upwork.
+"""Bounded, request-only Streamable HTTP for fixed provider endpoints.
 
 This is transport plumbing, not an agent-callable MCP proxy. The owning package
 pins the endpoint and constructs each reviewed tool name and argument object.
@@ -17,7 +17,7 @@ from typing import BinaryIO, cast
 
 from host.tools.json_types import JSONObject
 from host.tools.shared.web import _request_bytes_and_headers, open_response_stream, WebRequestError
-from host.tools.upwork.oauth import ENDPOINT, USER_AGENT
+USER_AGENT = "Kern/v1"
 
 MAX_BYTES = 1024 * 1024
 PROTOCOL = "2025-06-18"
@@ -129,14 +129,14 @@ def _result(raw: bytes, content_type: str, request_id: str) -> JSONObject:
 def _read(stream: BinaryIO, size: int, deadline: float) -> bytes:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        raise RuntimeError("The Upwork request deadline expired. Check Upwork before retrying a write.")
+        raise RuntimeError("The MCP request deadline expired. Check the provider before retrying a write.")
     if isinstance(stream, http.client.HTTPResponse) and stream.fp is not None:
         # urllib exposes the HTTPResponse; constrain each socket read to the
         # remaining wall-clock budget, including servers that trickle bytes.
         getattr(stream.fp.raw, "_sock").settimeout(remaining)
     chunk = getattr(stream, "read1", stream.read)(size)
     if time.monotonic() >= deadline:
-        raise RuntimeError("The Upwork request deadline expired. Check Upwork before retrying a write.")
+        raise RuntimeError("The MCP request deadline expired. Check the provider before retrying a write.")
     return chunk
 
 
@@ -184,7 +184,8 @@ def _stream_result(stream: BinaryIO, request_id: str, deadline: float | None = N
 class MCPConnection:
     """One short-lived session; no session identifier survives the tool call."""
 
-    def __init__(self, token: str, *, deadline: float | None = None) -> None:
+    def __init__(self, token: str, *, endpoint: str, deadline: float | None = None) -> None:
+        self.endpoint = endpoint
         self.deadline = deadline if deadline is not None else time.monotonic() + 210
         self.headers = {
             "Authorization": f"Bearer {token}",
@@ -209,13 +210,13 @@ class MCPConnection:
         deadline = min(self.deadline, time.monotonic() + 30)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError("The Upwork request deadline expired. Check Upwork before retrying a write.")
+            raise RuntimeError("The MCP request deadline expired. Check the provider before retrying a write.")
         request_id = uuid.uuid4().hex
         payload: JSONObject = {"jsonrpc": "2.0", "method": method, "params": params}
         if not notification:
             payload["id"] = request_id
         with open_response_stream(
-            "POST", ENDPOINT, headers=self.headers,
+            "POST", self.endpoint, headers=self.headers,
             data=json.dumps(payload, separators=(",", ":"), allow_nan=False).encode(),
             failure_message=FAILURE, timeout=max(1, math.ceil(remaining)),
         ) as (stream, headers):
@@ -263,7 +264,7 @@ class MCPConnection:
         headers = dict(self.headers)
         self.headers.pop("Mcp-Session-Id")
         try:
-            _request_bytes_and_headers("DELETE", ENDPOINT, headers=headers,
+            _request_bytes_and_headers("DELETE", self.endpoint, headers=headers,
                 failure_message=FAILURE, max_bytes=4096, timeout=5)
         except (WebRequestError, OSError, RuntimeError):
             # Termination is best effort (servers may return 405). Never turn

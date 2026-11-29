@@ -12,7 +12,7 @@ from typing import cast
 from host.tools.json_types import JSONObject
 from host.tools.shared import outputs
 from host.tools.host_api import StoredCredential
-from host.tools.upwork.mcp_http import MAX_BYTES
+from host.tools.shared.mcp_http import MAX_BYTES
 
 ACCOUNTS = outputs.obj({
     'accounts': outputs.array_of(outputs.obj({

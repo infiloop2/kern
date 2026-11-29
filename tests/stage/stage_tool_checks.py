@@ -376,6 +376,7 @@ class StageToolChecks:
             "twitter": self._check_twitter_live,
             "twitterapi_io": self._check_twitterapi_io_live,
             "x_ads": self._check_x_ads_live,
+            "tradingview": self._check_tradingview_live,
             "upwork": self._check_upwork_live,
             "vercel_analytics": self._check_vercel_analytics_live,
             "whatsapp": self._check_whatsapp_live,
@@ -939,6 +940,12 @@ class StageToolChecks:
             f"search, global/personal trends, {derived} result-derived read(s), "
             "and approval-gated publishing not exercised"
         )
+
+    def _check_tradingview_live(self) -> str:
+        response = self._successful_tool_call("tradingview_list_watchlists", {})
+        if not isinstance(response.get("result"), str) or not response["result"].strip():
+            raise AssertionError("TradingView returned an empty watchlist result")
+        return "read available watchlists using the connected account"
 
     def _check_upwork_live(self) -> str:
         result = self._successful_tool_call("upwork_list_accounts", {})
