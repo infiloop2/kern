@@ -362,6 +362,7 @@ class StageToolChecks:
             "browser": self._check_browser_live,
             "cloudwatch_logs": self._check_cloudwatch_logs_live,
             "elevenlabs": self._check_elevenlabs_live,
+            "google_docs": self._check_google_docs_live,
             "gmail": self._check_gmail_live,
             "google_calendar": self._check_calendar_live,
             "google_ads": self._check_google_ads_live,
@@ -615,6 +616,19 @@ class StageToolChecks:
         ):
             raise CredentialUnavailable("X browser is not connected")
         return f"browser account metadata read completed ({len(accounts)} saved account(s))"
+
+    def _check_google_docs_live(self) -> str:
+        self._queue_and_deny("google_docs", "google_docs_create_document", {"title": "Stage proposal"})
+        listing = self._successful_tool_call("google_docs_search_documents", {})
+        for row in listing.get("files", [])[:3]:
+            document = self._successful_tool_call("google_docs_read_document", {"document_id": row["id"]})
+            if document.get("revisionId"):
+                self._queue_and_deny("google_docs", "google_docs_edit_document", {
+                    "document_id": row["id"], "revision_id": document["revisionId"],
+                    "requests": [{"insertText": {"endOfSegmentLocation": {}, "text": "Stage proposal"}}],
+                })
+                return "Drive search, document read and edit approval denial completed"
+        return "Drive search completed; no editable document available for approval check"
 
     def _check_gmail_live(self) -> str:
         unique_title = f"Kern stage check {os.urandom(4).hex()}"

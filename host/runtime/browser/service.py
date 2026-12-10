@@ -17,7 +17,7 @@ from host.runtime.core import host_errors, host_metrics
 from host.runtime.core.unix_socket_service import UnixSocketRequestHandler, UnixSocketServer
 
 OPERATOR_OPERATIONS = {"network_get", "network_save", "network_test", "ready", "list", "create", "check", "open", "frame", "input", "save", "cancel", "disconnect"}
-TOOL_OPERATIONS = {"list", "post_tweet", "linkedin_resolve_recipient", "linkedin_read_conversation", "linkedin_send_dm", "screenshot_url"}
+TOOL_OPERATIONS = {"list", "post_tweet", "linkedin_resolve_recipient", "linkedin_read_conversation", "linkedin_send_dm", "screenshot_url", "fetch_rendered_page"}
 
 
 def authorized(uid: int, path: str) -> str | None:

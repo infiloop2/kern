@@ -279,6 +279,7 @@ SMOKE_TOOL_CALLS: dict[str, tuple[tuple[str, dict], ...]] = {
         ("download_media", {"url": "https://www.python.org/static/community_logos/python-logo.png"}),
     ),
     "browser": (
+        ("fetch_rendered_page", {"url": "https://example.com/"}),
         ("screenshot_url", {"url": "https://example.com/"}),
         ("x_connection_status", {}),
         ("x_post_tweet", {"account_id": "acct_" + "a" * 32, "text": "Kern smoke never submitted"}),
@@ -291,6 +292,13 @@ SMOKE_TOOL_CALLS: dict[str, tuple[tuple[str, dict], ...]] = {
         ("list_chats", {"limit": 1}),
         ("read_messages", {"chat_id": "+447700900123", "limit": 1}),
         ("send_message", {"recipient": "+447700900123", "text": "Kern smoke; never sent."}),
+    ),
+    "google_docs": (
+        ("search_documents", {}),
+        ("create_document", {"title": "Smoke document"}),
+        ("read_document", {"document_id": "smoke-doc"}),
+        ("edit_document", {"document_id": "smoke-doc", "revision_id": "rev", "requests": [
+            {"insertText": {"endOfSegmentLocation": {}, "text": "smoke"}}]}),
     ),
     "gmail": (
         ("search_messages", {}),
@@ -4090,7 +4098,7 @@ PY""", check=True)
                 # three WhatsApp local-state reads are also valid while no
                 # account is linked; only its send must fail closed. Google Ads
                 # country lookup also reads bundled public data without OAuth.
-                direct_without_connection = (tool_id == "whatsapp" and action_id != "send_message") or (tool_id == "browser" and action_id in {"x_connection_status", "linkedin_connection_status", "screenshot_url"}) or (tool_id == "google_ads" and action_id == "list_locations")
+                direct_without_connection = (tool_id == "whatsapp" and action_id != "send_message") or (tool_id == "browser" and action_id in {"x_connection_status", "linkedin_connection_status", "screenshot_url", "fetch_rendered_page"}) or (tool_id == "google_ads" and action_id == "list_locations")
                 if tool_id == "nse_filings":
                     self._check_nse_public_result(action_id, response, parsed)
                 elif tool_id == "indexnow":

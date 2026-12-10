@@ -23,6 +23,7 @@ on:
           - cloudwatch_logs
           - elevenlabs
           - gmail
+          - google_docs
           - google_calendar
           - google_ads
           - google_search_console

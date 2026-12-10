@@ -40,6 +40,7 @@ GUARDED_FIELDS = {
     ('prolific', 'export_demographics', 'filters'),
     ('prolific', 'create_study', 'study'),
     ("browser", "screenshot_url", "url"),
+    ("browser", "fetch_rendered_page", "url"),
     *(("instagram_ads", action, "after") for action in (
         "list_accounts", "list_identities", "list_posts", "lookup_targeting",
         "list_campaigns", "get_campaign", "get_performance",
@@ -212,6 +213,10 @@ GUARDED_FIELDS = {
     ("apify", "search_businesses", "location"),
     ("apify", "search_businesses", "query"),
     ("brave_search", "search_web", "query"),
+    ("google_docs", "search_documents", "query"),
+    ("google_docs", "search_documents", "page_token"),
+    ("google_docs", "read_document", "document_id"),
+    ("google_docs", "edit_document", "document_id"),
     ("gmail", "search_messages", "query"),
     ("gmail", "read_message", "message_id"),
     ("gmail", "read_thread", "thread_id"),
@@ -255,6 +260,7 @@ APPROVAL_GATED = "approval-gated content: the operator approval is the control"
 TYPED = "typed value: enum/id/timestamp/cursor grammar is stricter than scanning"
 
 EXEMPT_FIELDS = {
+    ("browser", "screenshot_url", "full_scroll"): "Strict boolean selects a local capture mode.",
     ("aeo_checker", "check_query", "provider"): TYPED,
     ("nse_filings", "lookup_company", "ticker"): TYPED,
     ("nse_filings", "list_filings", "ticker"): TYPED,
@@ -628,6 +634,14 @@ EXEMPT_FIELDS = {
     ("apify", "get_business_details", "language"): TYPED,
     ("apify", "get_business_details", "max_reviews"): TYPED,
     ("apify", "get_business_details", "max_images"): TYPED,
+    ("google_docs", "create_document", "requests"): APPROVAL_GATED,
+    ("google_docs", "create_document", "title"): APPROVAL_GATED,
+    ("google_docs", "read_document", "view"): TYPED,
+    ("google_docs", "search_documents", "search_in"): TYPED,
+    ("google_docs", "read_document", "offset"): TYPED,
+    ("google_docs", "read_document", "revision_id"): TYPED,
+    ("google_docs", "edit_document", "revision_id"): APPROVAL_GATED,
+    ("google_docs", "edit_document", "requests"): APPROVAL_GATED,
     ("gmail", "search_messages", "start_time"): TYPED,
     ("gmail", "search_messages", "end_time"): TYPED,
     ("gmail", "list_drafts", "include_spam_trash"): TYPED,
@@ -1083,6 +1097,7 @@ class BehavioralDenialTest(unittest.TestCase):
                 result = BUNDLED_TOOL.execute("screenshot_url", {"url": url}, FakeHostAPI())
                 self.assert_denied(result, "credential")
                 capture.assert_not_called()
+                self.assert_denied(BUNDLED_TOOL.execute("fetch_rendered_page", {"url": url}, FakeHostAPI()), "credential")
 
     def test_web_fetch_url_denied(self) -> None:
         from host.tools.web_fetch import BUNDLED_TOOL

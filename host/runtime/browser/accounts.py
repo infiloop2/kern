@@ -1,6 +1,8 @@
 """Saved account lifecycle, operator leases, and action usage. Worker-thread only."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import secrets
 import time
@@ -11,7 +13,7 @@ from host.runtime.browser.providers import PROVIDERS, x
 from host.runtime.browser.actions import ACTIONS
 from host.runtime.browser.browser import Browser, WIDTH, HEIGHT, permitted_url
 from host.runtime.browser.client import BrowserError, Screenshot
-from host.runtime.browser.screenshot import capture
+from host.runtime.browser.screenshot import capture, extract
 from host.runtime.browser.storage import Store, AccountData
 
 LEASE_SECONDS = 600
@@ -181,20 +183,31 @@ class Accounts:
                 profile.lease = ""
                 profile.close()
 
-    def screenshot(self, body: dict[str, Any]) -> Screenshot:
+    @contextmanager
+    def anonymous_page(self, body: dict[str, Any], allowed: set[str]) -> Iterator[tuple[Any, str]]:
         # Input/content policy belongs to the tool. Retain only the service's
         # ordinary URL/shape checks and existing browser admission boundary.
         url = body.get("url")
-        if set(body) != {"url"} or not isinstance(url, str) or len(url) > 4096 or not permitted_url(url):
-            raise BrowserError("Screenshot requires one public HTTPS URL.")
+        if set(body) - allowed or type(body.get("full_scroll", False)) is not bool or not isinstance(url, str) or len(url) > 4096 or not permitted_url(url):
+            raise BrowserError("Anonymous Browser action requires one public HTTPS URL.")
         self.expire()
         if any(p.browser or p.lease for p in [*self.profiles.values(), *self.pending.values()]):
-            raise BrowserError("Save and close or cancel the browser popup before taking a screenshot.")
+            raise BrowserError("Save and close or cancel the browser popup before rendering a page.")
         browser = self.factory(None, "about:blank")
         try:
-            return capture(browser, url)
+            yield browser, url
         finally:
             browser.close()
+
+    def screenshot(self, body: dict[str, Any]) -> Screenshot:
+        with self.anonymous_page(body, {"url", "full_scroll"}) as (browser, url):
+            if body.get("full_scroll"):
+                return capture(browser, url, full_scroll=True)
+            return capture(browser, url)
+
+    def fetch_rendered_page(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self.anonymous_page(body, {"url"}) as (browser, url):
+            return extract(browser, url)
 
     def dispatch(self, operation: str, body: dict[str, Any], *, agent_action: bool = False) -> dict[str, Any]:
         self.expire()

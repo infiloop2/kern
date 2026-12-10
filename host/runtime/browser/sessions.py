@@ -64,6 +64,8 @@ class Sessions:
         try:
             if profiles is None:
                 profiles = self.new_accounts(slot)
+            if operation == "fetch_rendered_page":
+                return profiles.fetch_rendered_page(body)
             if operation == "screenshot_url":
                 return profiles.screenshot(body)
             return profiles.dispatch(operation, body, agent_action=agent_action)

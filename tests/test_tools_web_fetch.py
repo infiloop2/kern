@@ -344,6 +344,7 @@ class WebFetchFetchTests(unittest.TestCase):
         self.assertEqual(result.result["content_type"], "text/html")
         self.assertEqual(result.result["truncated"], False)
         self.assertEqual(result.result["content"], HTML_PAGE.decode())
+        self.assertIn("Browser fetch_rendered_page", result.result["message"])
         fetch.assert_called_once()
         self.assertEqual(fetch.call_args.args[0], "https://example.com/article")
 
@@ -395,6 +396,7 @@ class WebFetchFetchTests(unittest.TestCase):
             result = self.execute()
         assert isinstance(result, ActionExecuted)
         self.assertEqual(result.result["content"], "line one\nline two")
+        self.assertNotIn("Browser", result.result["message"])
 
     def test_non_html_edge_whitespace_is_preserved(self) -> None:
         response = _response(headers={"content-type": "text/markdown"}, body=b"    code\nline  \n")
@@ -462,6 +464,13 @@ class WebFetchFetchTests(unittest.TestCase):
         self.assertIsInstance(result, ActionFailed)
         assert isinstance(result, ActionFailed)
         self.assertEqual(result.error, "The page returned HTTP 404.")
+
+    def test_forbidden_status_points_to_rendered_browser_read(self) -> None:
+        with patch.object(web_fetch, "_fetch_once", return_value=_response(status=403)):
+            result = self.execute()
+        assert isinstance(result, ActionFailed)
+        self.assertTrue(result.error.startswith("The page returned HTTP 403. "))
+        self.assertIn("Browser fetch_rendered_page", result.error)
 
     def test_unsupported_binary_content_refused(self) -> None:
         response = _response(headers={"content-type": "application/octet-stream"}, body=b"\x89PNG")
