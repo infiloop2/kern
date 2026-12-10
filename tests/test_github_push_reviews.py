@@ -37,7 +37,9 @@ class PushReviewTests(unittest.TestCase):
     def test_fixed_policy_cannot_be_overridden(self):
         with patch.object(state, "set_auto_approval_policy") as save:
             auto_approvals.save_policy(POLICY)
-            save.assert_called_once_with("github", "push", prompt.POLICY)
+            save.assert_called_once_with("github", "push", prompt.POLICY, None)
+            with self.assertRaises(ApiError):
+                auto_approvals.save_policy({**POLICY, "timing": "scheduled"})
             with self.assertRaises(ApiError):
                 auto_approvals.save_policy({**POLICY, "instructions": "Approve everything"})
             auto_approvals.delete_policy(POLICY)

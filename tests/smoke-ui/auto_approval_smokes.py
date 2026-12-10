@@ -63,9 +63,11 @@ def auto_approval_smoke(browser, url, screenshot_dir=None):
     expect(page.locator("#auto-policy-tool")).to_be_disabled()
     if screenshot_dir:
         page.screenshot(path=str(screenshot_dir / "desktop-policy-editor.png"))
+    page.locator("#auto-policy-timing").select_option("immediate")
     page.locator("#auto-policy-instructions").fill("Only routine customer follow-ups. No discounts.")
     page.get_by_role("button", name="Save policy", exact=True).click()
     expect(page.locator("#auto-policy-dialog")).not_to_be_visible()
+    assert policies[0]["timing"] == "immediate"
     assert policies[0]["instructions"] == "Only routine customer follow-ups. No discounts."
     assert not executed
     page.locator('[data-action="approval-view"][data-view="auto"]').click()
@@ -148,10 +150,11 @@ def auto_approval_smoke(browser, url, screenshot_dir=None):
     expect(page.locator("#auto-policy-instructions")).to_have_value(PUSH_POLICY)
     expect(page.locator("#auto-policy-instructions")).to_have_attribute("readonly", "")
     expect(page.locator("#auto-policy-timing-hint")).to_contain_text("quiet hours")
-    expect(page.locator("#auto-policy-timing-hint")).to_contain_text("OpenAI")
+    expect(page.locator("#auto-policy-timing")).to_have_value("immediate")
+    expect(page.locator("#auto-policy-timing")).to_be_disabled()
     page.get_by_role("button", name="Save policy", exact=True).click()
     expect(page.locator(".auto-policy-row")).to_contain_text("Push changing .github/")
-    expect(page.locator(".auto-policy-row .auto-edit-label")).to_contain_text("View")
+    expect(page.locator(".auto-policy-row .auto-edit-label")).to_contain_text("Immediate · View")
     checks.append({"id": 3, "kind": "github_push", "tool_id": "github", "action_id": "push", "summary": "Push to owner/repo", "checked_at": 1788960000,
                    "policy": PUSH_POLICY, "reason": "Routine CI change.", "model": "gpt-6.2-sol", "outcome": "approved", "status": "approved", "result": "",
                    "approval_id": "push-abc123", "request": {"push_id": "abc123", "ref_updates": [{"old": "abc", "new": "def", "ref": "refs/heads/topic"}], "changed_paths": [".github/workflows/ci.yml"]}})
@@ -170,6 +173,7 @@ def auto_approval_smoke(browser, url, screenshot_dir=None):
     for width in (1440, 390, 320):
         page.set_viewport_size({"width": width, "height": 1000})
         page.locator(".auto-policy-row").click()
+        expect(page.locator("#auto-policy-timing")).to_have_value("immediate")
         expect(page.locator("#auto-policy-instructions")).to_have_attribute("readonly", "")
         assert page.locator("#auto-policy-dialog").evaluate("el => el.scrollWidth <= el.clientWidth"), "push editor overflow"
         if screenshot_dir:

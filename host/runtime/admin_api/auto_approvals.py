@@ -91,7 +91,12 @@ def policy_input(body: Any) -> tuple[str, str, str]:
 
 def save_policy(body: Any) -> dict[str, Any]:
     tool, action, instructions = policy_input(body)
-    state.set_auto_approval_policy(tool, action, instructions)
+    timing = body.get("timing")
+    if "timing" in body and timing not in ("immediate", "scheduled"):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "Choose Immediate or Scheduled review timing")
+    if (tool, action) == (github_push_prompt.TOOL_ID, github_push_prompt.ACTION_ID) and timing == "scheduled":
+        raise ApiError(HTTPStatus.BAD_REQUEST, "GitHub push review timing is fixed to Immediate")
+    state.set_auto_approval_policy(tool, action, instructions, timing)
     return {"saved": True}
 
 
@@ -119,14 +124,17 @@ def review(record: dict[str, Any], instructions: str) -> dict[str, Any]:
     return result
 
 
-def run_once() -> None:
-    for record in state.pending_auto_approvals():
+def run_once(timing: str = "scheduled") -> None:
+    for record in state.pending_auto_approvals(timing):
         now = int(time.time())
-        if sleep_remaining(now, state.auto_approval_settings()):
+        if timing == "scheduled" and sleep_remaining(now, state.auto_approval_settings()):
             break
         # Read the current text at the time of each check, including deletions.
         policies = state.auto_approval_policies()
-        policy = next((p["instructions"] for p in policies if (p["tool_id"], p["action_id"]) == (record["tool_id"], record["action_id"])), "")
+        entry = next((p for p in policies if (p["tool_id"], p["action_id"]) == (record["tool_id"], record["action_id"])), {})
+        if entry.get("timing", "scheduled") != timing:
+            continue
+        policy = entry.get("instructions", "")
         current = state.tool_approval(record["approval_id"])
         if not current or current["status"] != "pending":
             continue
@@ -176,9 +184,11 @@ def run() -> None:
         _settings_changed.clear()
         try:
             next_review_at = next_check(int(time.time()), state.auto_approval_settings())
-            if _settings_changed.wait(max(0, next_review_at - time.time())):
-                continue
-            run_once()
+            while not _settings_changed.wait(min(3, max(0, next_review_at - time.time()))):
+                if time.time() >= next_review_at:
+                    run_once("scheduled")
+                    break
+                run_once("immediate")
         except Exception as exc:
             next_review_at = None
             host_errors.report_warning("admin_api.auto_approval_run", exc)

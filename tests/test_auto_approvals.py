@@ -44,10 +44,17 @@ class AutoApprovalTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ApiError) as error:
                 service.route(method, path, {}, {}, principal=service.WorkspacePrincipal())
             self.assertEqual(error.exception.status, 403)
-        for body in ({}, {**self.policy, "instructions": " "}, {**self.policy, "action_id": "missing"},
+        for body in ({}, {**self.policy, "timing": "unknown"}, {**self.policy, "instructions": " "}, {**self.policy, "action_id": "missing"},
                      {**self.policy, "instructions": "x" * 8001}):
             with self.assertRaises(ApiError):
                 worker.save_policy(body)
+
+    def test_immediate_tool_review_during_quiet_hours(self):
+        self.worker_context()
+        self.policy["timing"] = "immediate"
+        self.settings.side_effect = AssertionError("Immediate reviews ignore quiet hours")
+        worker.run_once("immediate")
+        self.judge.assert_called_once()
 
     def test_schedule_jitter_and_quiet_hours(self):
         with patch.object(worker.random, "randint", side_effect=[1500, 0]):
@@ -101,7 +108,8 @@ class AutoApprovalTests(unittest.TestCase):
                 patch.object(worker, "run_once") as run_once:
             with self.assertRaises(KeyboardInterrupt):
                 worker.run()
-        self.assertEqual([call.args[0] for call in wait.call_args_list], [1500, 6 * 3600])
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [3, 3])
+        self.assertEqual(worker.next_review_at, NOW + 6 * 3600)
         run_once.assert_not_called()
 
     def test_scheduler_survives_settings_read_failure(self):
@@ -112,7 +120,7 @@ class AutoApprovalTests(unittest.TestCase):
                 patch.object(worker.host_errors, "report_warning") as warning:
             with self.assertRaises(KeyboardInterrupt):
                 worker.run()
-        self.assertEqual([call.args[0] for call in wait.call_args_list], [60, 1500])
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [60, 3])
         warning.assert_called_once()
 
     def test_page_reports_saved_sleep_window(self):
@@ -328,6 +336,15 @@ class AutoApprovalStorageTests(unittest.TestCase):
                                                  pending_limit=1000, origin_thread_id=None)
         self.approval_id = self.record["approval_id"]
         state.set_auto_approval_policy("fake_notes", "write_note", "Allow notes")
+
+    def test_changing_timing_moves_only_unchecked_requests(self):
+        state.set_auto_approval_policy("fake_notes", "write_note", "Allow notes", "immediate")
+        state.set_auto_approval_policy("fake_notes", "write_note", "Allow short notes")
+        self.assertEqual(state.pending_auto_approvals("scheduled"), [])
+        self.assertEqual([row["approval_id"] for row in state.pending_auto_approvals("immediate")], [self.approval_id])
+        state.save_auto_approval_review(self.approval_id, NOW, "Allow short notes", "left_pending", "Too long")
+        state.set_auto_approval_policy("fake_notes", "write_note", "Allow notes", "scheduled")
+        self.assertEqual(state.pending_auto_approvals("scheduled"), [])
 
     def test_sleep_settings_default_persist_and_survive_host_reconfiguration(self):
         self.assertEqual(state.auto_approval_settings(), SETTINGS)
