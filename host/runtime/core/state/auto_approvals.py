@@ -26,29 +26,33 @@ def set_auto_approval_settings(start: int, end: int) -> None:
 
 def auto_approval_policies() -> list[dict[str, Any]]:
     with db.transaction() as cur:
-        cur.execute("SELECT tool_id, action_id, instructions FROM auto_approval_policies ORDER BY tool_id, action_id")
-        return [dict(zip(("tool_id", "action_id", "instructions"), row)) for row in cur.fetchall()]
+        cur.execute("SELECT tool_id, action_id, instructions, timing FROM auto_approval_policies ORDER BY tool_id, action_id")
+        return [dict(zip(("tool_id", "action_id", "instructions", "timing"), row)) for row in cur.fetchall()]
 
 
-def set_auto_approval_policy(tool_id: str, action_id: str, instructions: str | None) -> None:
+def set_auto_approval_policy(tool_id: str, action_id: str, instructions: str | None, timing: str | None = None) -> None:
     with mutation() as cur:
         if instructions is None:
             cur.execute("DELETE FROM auto_approval_policies WHERE tool_id = %s AND action_id = %s", (tool_id, action_id))
         else:
+            default_timing = "immediate" if (tool_id, action_id) == ("github", "push") else "scheduled"
             cur.execute(
-                "INSERT INTO auto_approval_policies VALUES (%s, %s, %s) ON CONFLICT (tool_id, action_id)"
-                " DO UPDATE SET instructions = EXCLUDED.instructions", (tool_id, action_id, instructions),
+                "INSERT INTO auto_approval_policies (tool_id, action_id, instructions, timing) VALUES (%s, %s, %s, %s)"
+                " ON CONFLICT (tool_id, action_id)"
+                " DO UPDATE SET instructions = EXCLUDED.instructions, timing = COALESCE(%s, auto_approval_policies.timing)",
+                (tool_id, action_id, instructions, timing or default_timing, timing),
             )
 
 
-def pending_auto_approvals() -> list[dict[str, Any]]:
+def pending_auto_approvals(timing: str = "scheduled") -> list[dict[str, Any]]:
     # Take at most 20 requests per batch. Arrivals during a run wait for the
     # next run. A recorded check excludes the request permanently.
     with db.transaction() as cur:
         cur.execute(
             f"SELECT {_TOOL_APPROVAL_FIELDS} FROM tool_approvals a WHERE status = 'pending'"
             " AND NOT EXISTS (SELECT 1 FROM auto_approval_reviews r WHERE r.approval_number = a.number)"
-            " ORDER BY number LIMIT 20"
+            " AND COALESCE((SELECT timing FROM auto_approval_policies p WHERE p.tool_id = a.tool_id"
+            " AND p.action_id = a.action_id), 'scheduled') = %s ORDER BY number LIMIT 20", (timing,),
         )
         return [_tool_approval_dict(row) for row in cur.fetchall()]
 

@@ -168,7 +168,9 @@ history follows pending-push retention; tool review history follows tool approva
 retention.
 
 For tools, the admin service starts one serial review loop after binding its listener.
-It schedules checks 25 to 35 minutes apart, after the previous run finishes,
+Tool policies default to Scheduled. Operators can switch a tool policy to Immediate,
+which the worker polls every three seconds, including during quiet hours.
+For Scheduled policies, it schedules checks 25 to 35 minutes apart, after the previous run finishes,
 and pauses during a saved daily sleep window (00:00 to 08:00 UTC by default).
 Operators can set sleep and wake times in Approvals > Auto-approval. The window
 may cross midnight and must last at least six hours; equal times are invalid.
@@ -185,7 +187,7 @@ a failure, excludes it from future checks. Policy edits,
 deletions and additions never make checked requests eligible again. The page
 exposes the next check time, provider availability,
 policies and paginated review history. Ordinary approvals show their last check
-and a Set/Edit policy action. Saving a policy takes effect at the next scheduled
+and a Set/Edit policy action. Saving a policy takes effect at the next eligible
 review; the editor does not run inference or approve requests.
 
 The auto-approver owns its prompt, strict `{approve, reason}` schema, and
