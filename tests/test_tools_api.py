@@ -1003,14 +1003,14 @@ class ToolsSocketTests(ToolsApiTestCase):
         with tempfile.TemporaryDirectory() as directory:
             with patch("host.tools.browser.screenshot.client.screenshot", return_value=image) as capture, patch.dict(os.environ, {"HOME": directory}):
                 response = tools_mcp_shim._tools_action_request(
-                    {"name": "browser_screenshot_url", "input": {"url": "https://example.com"}}, socket_path,
+                    {"name": "browser_screenshot_url", "input": {"url": "https://example.com", "full_scroll": True}}, socket_path,
                 )
             result = response["result"]
             self.assertRegex(result["path"], r"^/tool_assets/asset-[0-9a-f]{32}\.png$")
             self.assertEqual(Path(result["filesystem_path"]).read_bytes(), image.png)
             self.assertEqual(result["media_type"], "image/png")
             self.assertIn(image.url, result["summary"])
-            capture.assert_called_once_with("https://example.com")
+            capture.assert_called_once_with("https://example.com", full_scroll=True)
 
     def test_elevenlabs_generation_saves_actual_tool_response_through_bridge(self) -> None:
         from host.tools import elevenlabs

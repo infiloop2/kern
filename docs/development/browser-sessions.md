@@ -102,7 +102,7 @@ Responses are JSON except for the anonymous screenshot action's binary PNG.
 
 ## Anonymous URL screenshots
 
-`browser.screenshot_url` accepts exactly `{url}` and runs without approval when
+`browser.screenshot_url` accepts `{url, full_scroll?}` and runs without approval when
 Browser is enabled. The tool validates a public HTTPS URL of at most 200 ASCII
 characters and applies the parameter guard to that initial URL. Redirects and
 page-generated requests do not repeat this input guard; existing Browser URL,
@@ -112,7 +112,7 @@ uses the existing boundary described above: the host firewall for Direct;
 trusted provider-side DNS/routing for Decodo. This action adds no DNS pinning
 or independent enforcement of the residential proxy's internal destinations.
 
-The tools UID calls `/actions/screenshot_url` over the existing socket. The
+The tools UID calls `/actions/screenshot_url` or `/actions/fetch_rendered_page` over the existing socket. The
 service opens a fresh profile without reading any saved account authentication,
 renders JavaScript and normal page resources, captures the page and closes the
 browser without saving state. Capture uses one of three tool slots and can run
@@ -122,7 +122,13 @@ agent inputs for scripts, interaction, credentials, sessions or output paths.
 
 Capture uses a fixed 1100 × 760 viewport, a short rendering wait and a bounded
 scroll pass for lazy content. The PNG is capped at 1100 × 16000 pixels and
-20 MiB. A 60-second watchdog after startup terminates that temporary Chromium
+20 MiB. With `full_scroll: true`, the browser waits 600 ms per step and scans
+up to 32,000 CSS pixels. Captures above 16,000 CSS pixels use half resolution.
+Rendered reads sample the document and visible vertical scroll panels across a
+shared budget of 42 moves. They retain the initial text, newly observed lines
+and distinct link destinations. Replaced rows or exhausted scan budgets set
+`scroll_truncated`. A full-scroll PNG shows a single document state and marks
+detected overflow panels and replaced rows as clipped. A 60-second watchdog after startup terminates that temporary Chromium
 process group if navigation or capture stalls; the usual launch and cleanup
 bounds still apply. Larger documents are clipped, infinite/lazy pages may be
 incomplete, and login walls or challenges are captured as displayed.
@@ -331,7 +337,8 @@ Only `kern-tools` can call these private routes:
 | Route | Body | Response |
 | --- | --- | --- |
 | `/actions/list` | `{}` | `{accounts: Account[]}`; reads saved metadata without browsing. |
-| `/actions/screenshot_url` | `{url}` | Binary PNG from a fresh anonymous profile, with bounded capture metadata. |
+| `/actions/fetch_rendered_page` | `{url}` | Inline visible text, links, title, final URL and truncation flags. |
+| `/actions/screenshot_url` | `{url, full_scroll?}` | Binary PNG from a fresh anonymous profile, with bounded capture metadata. |
 | `/actions/post_tweet` | `{account_id, provider_identifier, text, in_reply_to_tweet_id?}` | `{status: "posted", url}`; executes the already-approved proposal. |
 
 The X agent-facing tool actions are `browser.x_connection_status` and

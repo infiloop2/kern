@@ -44,7 +44,7 @@ class ScreenshotTests(unittest.TestCase):
                 self.assertEqual(asset.source.read(), image.png)
                 self.assertEqual(asset.media_type, 'image/png')
                 self.assertIn(image.url, asset.summary)
-            request.assert_called_once_with('https://example.com/page')
+            request.assert_called_once_with('https://example.com/page', full_scroll=False)
             self.assertTrue(guard.called)
             self.assertNotIn(image.url, [call.args[0] for call in guard.call_args_list])
         spec = next(a for a in MANIFEST.actions if a.id == 'screenshot_url')
@@ -137,6 +137,36 @@ class ScreenshotTests(unittest.TestCase):
         popup.close.assert_called_once()
         browser.process.kill.assert_not_called()
         session.detach.assert_called_once()
+
+    def test_full_scroll_bounds_and_scale(self):
+        for height, clipped in [(20000, False), (50000, True)]:
+            browser, session = self.browser(height=height)
+            with patch('host.runtime.browser.screenshot.scan_page', return_value=False):
+                result = capture(browser, 'https://example.com', full_scroll=True)
+            self.assertEqual(result.clipped, clipped)
+            self.assertEqual((result.width, result.height), (550, min(32000, height) // 2))
+            image_call = session.send.call_args.args
+            self.assertEqual(image_call[1]['clip']['scale'], 0.5)
+
+    def test_rendered_read_rejects_options_and_closes_profile_on_failure(self):
+        accounts = Accounts(MemoryStore(), Mock())
+        body = {'url': 'https://example.com'}
+        for action, extra in [('fetch_rendered_page', {'full_scroll': True}),
+                              ('screenshot_url', {'full_scroll': 'yes'})]:
+            self.assertIsInstance(BUNDLED_TOOL.execute(action, {**body, **extra}, FakeHostAPI()), ActionFailed)
+        with patch('host.runtime.browser.accounts.extract', side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                accounts.fetch_rendered_page(body)
+        accounts.factory.assert_called_once_with(None, 'about:blank')
+        accounts.factory.return_value.close.assert_called_once()
+        accounts.factory.return_value.save_state.assert_not_called()
+
+    def test_document_interceptor_rechecks_redirect_destination(self):
+        browser, session = self.browser()
+        capture(browser, 'https://example.com')
+        callback = session.on.call_args.args[1]
+        callback({'requestId': 'hop', 'request': {'url': 'https://127.0.0.1/private'}})
+        session.send.assert_called_with('Fetch.failRequest', {'requestId': 'hop', 'errorReason': 'BlockedByClient'})
 
     def test_capture_rejects_bad_dimensions_and_oversized_image(self):
         for width, height in [(True, 30), (float('inf'), 30), (30, -1)]:

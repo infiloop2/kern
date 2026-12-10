@@ -75,11 +75,11 @@ def request(path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         conn.close()
 
 
-def screenshot(url: str) -> Screenshot:
+def screenshot(url: str, *, full_scroll: bool = False) -> Screenshot:
     """Receive one bounded PNG over the existing tools-only Unix socket."""
     conn = Connection()
     try:
-        conn.request("POST", "/actions/screenshot_url", json.dumps({"url": url}).encode("utf-8"),
+        conn.request("POST", "/actions/screenshot_url", json.dumps({"url": url, **({"full_scroll": True} if full_scroll else {})}).encode("utf-8"),
                      {"Content-Type": "application/json"})
         response = conn.getresponse()
         if response.status != 200:

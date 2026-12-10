@@ -139,7 +139,7 @@ _DNS_SLOTS = threading.BoundedSemaphore(_DNS_WORKERS)
 MANIFEST = ToolManifest(
     tool_id="web_fetch",
     display_name="Web Fetch",
-    description="Read public web pages and JavaScript source, or save supported images, videos, and PDFs to the agent workspace.",
+    description="Read raw public web pages and JavaScript source without running scripts, or save supported images, videos, and PDFs to the agent workspace.",
     connection="enable_only",
     data_summary=DataSummary(
         cards=(
@@ -185,7 +185,7 @@ MANIFEST = ToolManifest(
     actions=protect_inputs((
         ActionSpec(
             id="fetch_page",
-            description="Fetch one public HTTPS page and return raw text, including HTML markup, inline. Does not render JavaScript; use fetch_page_file for saved source.",
+            description="Fetch one public HTTPS page and return raw text, including HTML markup, inline. Does not run JavaScript; for rendered text and links use Browser fetch_rendered_page.",
             data_policy=(
                 "Fetches one public web page and returns its response text. Only the agent-supplied "
                 "page URL leaves the host, as an anonymous GET request with no cookies or "
@@ -211,7 +211,7 @@ MANIFEST = ToolManifest(
             },
             output_schema=outputs.obj(
                 {
-                    "message": outputs.text("How much page text was fetched, and whether it was truncated."),
+                    "message": outputs.text("How much page text was fetched, whether it was truncated, and for HTML a rendered-read hint."),
                     "url": outputs.text("Final URL after any redirects; may differ from the one requested."),
                     "redirect_hosts": outputs.array_of(outputs.text("Public hostname of one redirect target, in order."), "At most three redirect target hosts; no paths or query strings."),
                     "content_type": outputs.text("Media type of the response, e.g. text/html."),
@@ -366,7 +366,7 @@ MANIFEST = ToolManifest(
         " Use head_url to inspect response headers/status and the redirect destination without "
         "downloading the body; HEAD "
         "may be unsupported by a site even when GET works. "
-        "Web Fetch does not execute JavaScript. For a screenshot of a rendered page, use Browser screenshot_url, "
+        "For JavaScript-rendered text and links use Browser fetch_rendered_page. For a screenshot of a rendered page, use Browser screenshot_url, "
         "which uses a fresh anonymous profile. If Browser is disabled, ask the operator to enable it in Home > Integrations."
     ),
 )
@@ -381,6 +381,7 @@ _INVALID_REDIRECT_MESSAGE = (
     "URLs are followed."
 )
 _FETCH_FAILED_MESSAGE = "The page could not be fetched (connection failed, TLS failed, or timed out)."
+_RENDERED_HINT = "Scripts were not run; if content is missing, try Browser fetch_rendered_page."
 
 
 class _MediaResponseError(ValueError):
@@ -903,7 +904,11 @@ class WebFetchTool(Tool):
                     ),
                 })
             if not 200 <= status < 300:
-                return ActionFailed(_http_status_error(final_url, status, headers))
+                error = _http_status_error(final_url, status, headers)
+                if status in (401, 403):
+                    error += (" If the site blocks non-browser clients, try Browser fetch_rendered_page;"
+                              " it cannot log in.")
+                return ActionFailed(error)
             if isinstance(body, StreamingAsset):
                 return ActionFailed("Web Fetch returned an unexpected media result.")
             media_type = _media_type(headers)
@@ -934,8 +939,9 @@ class WebFetchTool(Tool):
             truncated = body_truncated or len(content) > MAX_CONTENT_CHARS
             content = content[:MAX_CONTENT_CHARS]
             suffix = ", truncated to the size limit" if truncated else ""
+            hint = f" {_RENDERED_HINT}" if media_type in _HTML_MEDIA_TYPES else ""
             result: JSONObject = {
-                                "message": f"Fetched {len(content)} characters of page text{suffix}.",
+                "message": f"Fetched {len(content)} characters of page text{suffix}.{hint}",
                 "url": final_url,
                 "redirect_hosts": list(redirect_hosts),
                 "content_type": media_type,

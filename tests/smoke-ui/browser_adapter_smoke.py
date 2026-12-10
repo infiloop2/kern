@@ -538,33 +538,67 @@ def check_reply_diagnostics(page):
 
 @timed_group("native-anonymous-screenshot")
 def check_anonymous_screenshot(playwright):
-    from host.runtime.browser.screenshot import capture
+    from host.runtime.browser.screenshot import capture, extract
 
     requests = []
     html = '''<!doctype html><style>body {margin:0;background:#fff} #page {height:2200px}
       h1 {margin:0;padding:30px;background:#184ca0;color:white} #lazy {position:absolute;top:1500px}</style>
-      <div id="page"><h1 id="title">Waiting for JavaScript</h1><h2 id="lazy">Waiting for scroll</h2></div>
+      <div id="page"><h1 id="title">Waiting for JavaScript</h1><h2 id="lazy"></h2><a href="/job">Opening</a><a href="/job">Duplicate</a></div>
       <script>
       window.previousStorage = localStorage.getItem('capture');
       localStorage.setItem('capture', 'temporary'); document.cookie='capture=temporary';
       setTimeout(() => document.getElementById('title').textContent='JavaScript rendered', 100);
       addEventListener('scroll', () => document.getElementById('lazy').textContent='Lazy content rendered');
       </script>'''
+    boards = {
+        'pane': """<div id="panel" style="height:100px;overflow:auto">
+            <a href="/first">First job</a><div style="height:300px"></div></div>
+            <script>panel.onscroll = () => {
+                if (!document.querySelector('#late')) panel.insertAdjacentHTML('beforeend',
+                    '<a id="late" href="/late">Lazy job</a>');
+            }</script>""",
+        'virtual': """<div style="height:2300px"><a id="job" href="/first">First job</a></div>
+            <script>onscroll = () => {
+                job.href = scrollY > 500 ? '/later' : '/first';
+                job.textContent = scrollY > 500 ? 'Later job' : 'First job';
+            }</script>""",
+        'contents': """<style>body{display:contents}</style><a href="/first">First job</a>
+            <div hidden>Hidden posting</div>""",
+    }
     def fixture(route):
         requests.append(route.request.url)
-        if route.request.url.endswith('/start'):
+        if route.request.url.endswith('/blocked-redirect'):
+            route.fulfill(status=302, headers={'location': 'http://fixture.example/forbidden'})
+        elif route.request.url.split('/')[-1] in boards:
+            route.fulfill(content_type='text/html', body='<!doctype html>' + boards[route.request.url.split('/')[-1]])
+        elif route.request.url.endswith('/start'):
             route.fulfill(content_type='text/html', body="<script>location.replace('https://fixture.example/final')</script>")
         else:
             route.fulfill(content_type='text/html', body=html)
 
     displays = []
     with native_fixture(playwright, fixture, pattern='https://fixture.example/**'):
-        for _attempt in range(2):
+        for _attempt in range(4):
             browser = Browser(None, 'about:blank', {})
             displays.append(browser.display)
             try:
                 assert browser.context.cookies() == []
-                result = capture(browser, 'https://fixture.example/start')
+                if _attempt == 3:
+                    from playwright.sync_api import Error
+                    try:
+                        extract(browser, 'https://fixture.example/blocked-redirect')
+                    except Error as exc:
+                        assert 'BLOCKED_BY_CLIENT' in str(exc), exc
+                    else:
+                        raise AssertionError('Browser followed a forbidden HTTP redirect')
+                    continue
+                if _attempt == 2:
+                    data = extract(browser, 'https://fixture.example/start')
+                    assert 'Lazy content rendered' in data['content'] and not data['truncated']
+                    assert data['url'] == 'https://fixture.example/final'
+                    assert data['links'] == [{'href': 'https://fixture.example/job', 'text': 'Opening'}]
+                    continue
+                result = capture(browser, 'https://fixture.example/start', full_scroll=bool(_attempt))
                 assert result.url == 'https://fixture.example/final'
                 assert 1000 <= result.width <= 1100 and result.height == 2200 and not result.clipped, (result.width, result.height, result.clipped)
                 assert struct.unpack('>II', result.png[16:24]) == (result.width, 2200)
@@ -583,8 +617,30 @@ def check_anonymous_screenshot(playwright):
                 }''', base64.b64encode(result.png).decode()) == [result.width, 2200, 24, 76, 160, 255]
             finally:
                 browser.close()
-    assert requests.count('https://fixture.example/start') == 2
-    assert requests.count('https://fixture.example/final') == 2
+        for board, names in [('contents', ['First job']), ('pane', ['First job', 'Lazy job']),
+                             ('virtual', ['First job', 'Later job'])]:
+            url = 'https://fixture.example/' + board
+            browser = Browser(None, 'about:blank', {})
+            try:
+                data = extract(browser, url)
+                assert [link['text'] for link in data['links']] == names, data
+                destinations = {'First job': '/first', 'Lazy job': '/late', 'Later job': '/later'}
+                assert [link['href'] for link in data['links']] == [
+                    'https://fixture.example' + destinations[name] for name in names], data
+                assert all(name in data['content'] for name in names), data
+                assert 'Hidden posting' not in data['content']
+                assert data['scroll_truncated'] == data['truncated'] == (board == 'virtual'), data
+                assert not data['text_truncated'] and not data['links_truncated']
+            finally:
+                browser.close()
+            browser = Browser(None, 'about:blank', {})
+            try:
+                image = capture(browser, url, full_scroll=True)
+                assert image.clipped == (board != 'contents'), (board, image.clipped)
+            finally:
+                browser.close()
+    assert requests.count('https://fixture.example/start') == 3
+    assert requests.count('https://fixture.example/final') == 3
     assert all(display.process.poll() is not None and not Path(display.directory.name).exists() for display in displays)
     print('Anonymous screenshot passed: redirects, JavaScript, scrolling, PNG decode, fresh cookies/storage and process/display cleanup.', flush=True)
 

@@ -22,6 +22,7 @@ UI = frozenset({ADMIN, WORKSPACE})
 API_TOOLS = frozenset({
     "aeo_checker", "ahrefs_domain_rating", "apify", "apify_developer", "brave_search",
     "cloudwatch_logs", "elevenlabs", "fal_ai", "gmail", "google_ads",
+    "google_docs",
     "google_calendar", "google_search", "google_search_console", "ibkr",
     "indexnow", "instagram", "instagram_ads", "instagram_discovery", "linkedin",
     "openai_images", "openrouter", "pagespeed_insights", "polymarket", "prolific",
