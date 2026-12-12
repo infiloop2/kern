@@ -134,7 +134,8 @@ def run(page, url: str, log_in) -> None:
     first.click()
     page.evaluate("window.KernChat.newThread()")
     expect(viewer).not_to_be_visible()
-    assert page.evaluate("!document.body.classList.contains('chat-image-viewer-open')")
+    # The dialog is hidden before its queued close event clears the body class.
+    expect(page.locator("body.chat-image-viewer-open")).to_have_count(0)
     page.evaluate("window.KernHost.openWorkspace('chat', 'thread-1')")
     first.scroll_into_view_if_needed()
     expect(first).to_be_enabled()

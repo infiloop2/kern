@@ -75,7 +75,7 @@ INTERACTIVE_RUNTIMES: tuple[str, ...] = tuple(
 
 _CODEX_SESSION_OPTIONS = {
     "gpt-6.2-sol": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
-    "gpt-6.3-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
+    "gpt-6.3-astra": ("high", "max", "ultra", "persistent", "high-fast", "high-ultrafast"),
     "gpt-6-luna": ("high", "max"),
 }
 

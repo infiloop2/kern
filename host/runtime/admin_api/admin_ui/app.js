@@ -850,7 +850,23 @@ function showApp() {
   setInterval(() => refreshOrSkip(pollApprovalBadge), 3000);
 }
 
+// New chats and standing agents use this order even when the API sorts
+// session option keys alphabetically. Web Apps have their own defaults.
+const NEW_AGENT_MODELS = Object.freeze({
+  codex: "gpt-6.3-astra",
+  "codex-2": "gpt-6.3-astra",
+  "codex-3": "gpt-6.3-astra",
+  claude_code: "claude-opus-5-5",
+  grok: "grok-4.7",
+  "grok-2": "grok-4.7",
+  hermes: "us.moonshotai.kimi-k3.1",
+});
+
 window.KernHost = {
+  newAgentModels: NEW_AGENT_MODELS,
+  preferredAgentRuntime(available) {
+    return Object.keys(NEW_AGENT_MODELS).find(runtime => available.includes(runtime)) || available[0];
+  },
   refreshChatImages,
   api,
   apiUpload,

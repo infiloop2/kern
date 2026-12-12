@@ -1441,7 +1441,10 @@ class CodexAppServerTests(unittest.TestCase):
 
     def test_sol_and_astra_presets_on_new_and_resumed_turns(self) -> None:
         for model in ("gpt-6.2-sol", "gpt-6.3-astra"):
-            for preset in ("high", "max", "ultra", "high-fast", "high-ultrafast"):
+            presets = ["high", "max", "ultra", "high-fast", "high-ultrafast"]
+            if model == "gpt-6.3-astra":
+                presets.append("persistent")
+            for preset in presets:
                 script = FAKE_APP_SERVER.replace("gpt-6.2-sol", model)
                 effort = "high" if preset.startswith("high-") else preset
                 script = script.replace('assert msg["params"]["effort"] == "ultra"',
@@ -1932,6 +1935,32 @@ for line in sys.stdin:
         self.assertEqual(activity[2]["status"], "exit 0")
         self.assertEqual(events[-1], "Done")
         self.assertEqual(output, "Done")
+
+    def test_persistent_sleep_survives_idle_poll_and_completes_in_same_turn(self) -> None:
+        server = MagicMock(runtime_type="codex", _on_ready=None, _on_session_id=None)
+        server.is_memory_suggestion.return_value = False
+        server.call.side_effect = [{"thread": {"id": "thread"}}, {"turn": {"id": "turn"}}]
+        sleep = {"id": "wait", "type": "sleep", "startedAtMs": 1797061416951, "durationMs": 65000}
+        server.read_message.side_effect = [
+            {"method": "item/started", "params": {"item": sleep}},
+            codex_app_server_module.CodexTimeout("idle poll"),
+            {"method": "item/completed", "params": {"item": {**sleep, "completedAtMs": 1797061481953}}},
+            {"method": "item/completed", "params": {"item": {"type": "agentMessage", "text": "Awake"}}},
+            {"method": "turn/completed", "params": {"turn": {"status": "completed"}}},
+        ]
+        events = []
+        result = run_turn(server, "wait", None, "gpt-6.3-astra", "persistent", events.append)
+        self.assertEqual(result, ("thread", "Awake"))
+        self.assertEqual(server.call.call_count, 2)
+        self.assertEqual(events[0]["title"], "Waiting until 2026-12-12 07:44:41 UTC")
+        self.assertEqual([event["phase"] for event in events[:-1]], ["started", "completed"])
+        self.assertEqual(events[1]["title"], "Waiting")
+        self.assertEqual(events[-1], "Awake")
+
+    def test_invalid_sleep_timestamp_keeps_generic_wait(self) -> None:
+        item = {"type": "sleep", "startedAtMs": 10**30, "durationMs": 1000}
+        activity = codex_app_server_module._codex_item_activity(item, "started")
+        self.assertEqual(activity["title"], "Waiting")
 
     def test_run_turn_caps_persisted_output_events_per_command(self) -> None:
         events = []

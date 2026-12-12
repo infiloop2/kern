@@ -67,7 +67,7 @@ def route_workspace_api(
 ) -> dict[str, Any]:
     if method == "GET" and relative == "session-options":
         return {
-            "session_options": public_session_options(),
+            "session_options": dict(sorted(public_session_options().items())),
             "active_runtimes": _active_runtimes(),
         }
     if method == "GET" and relative == "threads":
@@ -490,7 +490,11 @@ def desktop_smoke(page: Any) -> None:
     expect(frame.locator("#new-task-model option")).to_have_count(3)
     expect(frame.locator("#new-task-model option[value='gpt-6.2-sol']")).to_have_count(1)
     expect(frame.locator("#new-task-model option[value='gpt-6.2-astra']")).to_have_count(0)
-    expect(frame.locator("#new-task-model option[value='gpt-6.3-astra']")).to_have_count(1)
+    frame.locator("#new-task-model").select_option("gpt-6.3-astra")
+    frame.locator("#new-task-effort").select_option("persistent")
+    expect(frame.locator("#new-task-effort option:checked")).to_have_text("Persistent")
+    frame.locator("#new-task-model").select_option("gpt-6.2-sol")
+    expect(frame.locator("#new-task-effort option[value='persistent']")).to_have_count(0)
     frame.locator("#new-task-model").select_option("gpt-6-luna")
     expect(frame.locator("#new-task-effort option")).to_have_text(["High", "Max"])
     expect(frame.locator("#new-task-effort option[value=ultra]")).to_have_count(0)
@@ -617,10 +621,10 @@ def desktop_smoke(page: Any) -> None:
     expect(frame.locator("#new-task-effort")).to_have_value("max")
     _start_host_chat(page)
     expect(frame.locator("#new-task-runtime")).to_have_value("codex")
-    expect(frame.locator("#new-task-model")).to_have_value("gpt-6.2-sol")
+    expect(frame.locator("#new-task-model")).to_have_value("gpt-6.3-astra")
     expect(frame.locator("#new-task-effort")).to_have_value("high")
     expect(frame.locator("#new-task-effort option")).to_have_text([
-        "High", "Max", "Ultra", "High Fast", "High Ultrafast",
+        "High", "Max", "Ultra", "Persistent", "High Fast", "High Ultrafast",
     ])
     frame.locator("#new-task-effort").select_option("high-ultrafast")
     expect(frame.locator("#new-task-effort")).to_have_value("high-ultrafast")
