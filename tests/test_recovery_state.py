@@ -26,12 +26,12 @@ class RecoveryStateTests(unittest.TestCase):
         with state.mutation() as cur:
             if thread.startswith("thread-"):
                 cur.execute("INSERT INTO chat_threads (thread_id) VALUES (%s)", (thread,))
-            state.save_thread_session(cur, runtime, thread, "old-provider-session", state.utc_now(), "gpt-6.2-astra", "high")
+            state.save_thread_session(cur, runtime, thread, "old-provider-session", state.utc_now(), "gpt-6.3-astra", "high")
             state.save_thread_recovery(cur, thread, attempts, None)
 
     def plan(self, thread="thread-1", error="capacity"):
         with state.mutation() as cur:
-            check = retries.record_outcome(cur, thread, "codex", "gpt-6.2-astra", "high", 0, error)
+            check = retries.record_outcome(cur, thread, "codex", "gpt-6.3-astra", "high", 0, error)
         return check or retries.current(thread)
 
     def test_future_deadline_and_counter_survive_boot_without_duplicate(self):
@@ -65,7 +65,7 @@ class RecoveryStateTests(unittest.TestCase):
     def test_claim_and_product_switch_roll_back_if_admission_fails(self):
         with patch.object(apps, "active_agent_runtimes", return_value=["codex"]):
             app = apps.create_web_app()["app_id"]
-        apps.set_app_agent_settings(app, {"agent_runtime": "codex", "model": "gpt-6.2-astra", "effort": "high"})
+        apps.set_app_agent_settings(app, {"agent_runtime": "codex", "model": "gpt-6.3-astra", "effort": "high"})
         self.seed(app)
         retry = self.plan(app, "limit")
         with patch.object(retries.recovery_policy, "limit_recovery", return_value=("codex-2", 1000)):
@@ -81,7 +81,7 @@ class RecoveryStateTests(unittest.TestCase):
 
     def test_standing_switch_preserves_triggers_and_records_revision(self):
         definition = {"name": "Research", "triggers": [], "purpose": "Keep paused",
-                      "agent_runtime": "codex", "model": "gpt-6.2-astra", "effort": "high"}
+                      "agent_runtime": "codex", "model": "gpt-6.3-astra", "effort": "high"}
         schedule = schedules.create_schedule(definition, actor="user")
         thread = schedule["thread_id"]
         self.seed(thread, attempts=1)
@@ -104,7 +104,7 @@ class RecoveryStateTests(unittest.TestCase):
         orchestrator._close_turn(turn, None)
         with self.assertRaisesRegex(Exception, "agent settings changed"):
             threads.send_thread_message(thread, {
-                "message": "stale trigger", "agent_runtime": "codex", "model": "gpt-6.2-astra", "effort": "high",
+                "message": "stale trigger", "agent_runtime": "codex", "model": "gpt-6.3-astra", "effort": "high",
             }, None, operator_sent_message=True, retry_attempt=0)
         self.assertEqual(state.thread_session_config(thread)["agent_runtime"], "codex-2")
 
@@ -122,7 +122,7 @@ class RecoveryStateTests(unittest.TestCase):
     def test_completion_and_pending_write_are_atomic(self):
         self.seed()
         with self.assertRaises(RuntimeError), state.mutation() as cur:
-            retries.record_outcome(cur, "thread-1", "codex", "gpt-6.2-astra", "high", 0, "capacity")
+            retries.record_outcome(cur, "thread-1", "codex", "gpt-6.3-astra", "high", 0, "capacity")
             state.append_agent_event(cur, "thread.error", "thread-1", {"error_message": "capacity"})
             raise RuntimeError("rollback terminal outcome")
         self.assertIsNone(retries.pending("thread-1"))

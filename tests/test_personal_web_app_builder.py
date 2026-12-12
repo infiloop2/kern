@@ -36,14 +36,14 @@ class AgenticWebAppContractTests(unittest.TestCase):
                 False,
                 False,
                 "codex",
-                "gpt-6.2-astra",
+                "gpt-6.3-astra",
                 "high",
                 "",
             ),
             {
                 "status": "idle",
                 "agent_runtime": "codex",
-                "model": "gpt-6.2-astra",
+                "model": "gpt-6.3-astra",
                 "effort": "high",
                 "last_used_at": "2026-08-18T10:02:00Z",
                 "latest_event_seq": 42,
@@ -59,15 +59,15 @@ class AgenticWebAppContractTests(unittest.TestCase):
         self.assertEqual(summary["task"], "Publish release notes")
         self.assertEqual(
             summary["agent_settings"],
-            {"agent_runtime": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+            {"agent_runtime": "codex", "model": "gpt-6.3-astra", "effort": "high"},
         )
 
     def test_app_summary_without_host_history_has_no_latest_event_type(self) -> None:
         row = ("app-1", "New App", 0, "created", "updated", False, False,
-               "codex", "gpt-6.2-astra", "high", "")
+               "codex", "gpt-6.3-astra", "high", "")
         for host_summary in (None, {
             "status": "idle", "agent_runtime": "codex",
-            "model": "gpt-6.2-astra", "effort": "high",
+            "model": "gpt-6.3-astra", "effort": "high",
         }):
             with self.subTest(host_summary=host_summary):
                 summary = backend._web_app_summary(row, host_summary)
@@ -849,7 +849,7 @@ class BrowserRoutingTests(unittest.TestCase):
             "app_id": "app-2",
             "agent_settings": {
                 "agent_runtime": "codex",
-                "model": "gpt-6.2-astra",
+                "model": "gpt-6.3-astra",
                 "effort": "high",
             },
         }
@@ -1756,7 +1756,7 @@ class ConversationTests(unittest.TestCase):
 
     SESSION = {
         "agent_runtime": "codex",
-        "model": "gpt-6.2-astra",
+        "model": "gpt-6.3-astra",
         "effort": "high",
     }
 
@@ -2614,7 +2614,7 @@ class AgenticWebAppDbTests(unittest.TestCase):
         )
         settings = {
             "agent_runtime": "codex",
-            "model": "gpt-6.2-astra",
+            "model": "gpt-6.3-astra",
             "effort": "high",
         }
         with patch.object(

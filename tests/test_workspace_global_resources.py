@@ -23,7 +23,7 @@ from host.runtime.workspace.web_apps import backend as web_apps
 
 SESSION = {
     "agent_runtime": "codex",
-    "model": "gpt-6.2-astra",
+    "model": "gpt-6.3-astra",
     "effort": "high",
 }
 SCRIPT_SESSION = {

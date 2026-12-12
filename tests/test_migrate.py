@@ -320,6 +320,34 @@ class MigrateRunnerTests(unittest.TestCase):
             self.assertEqual([row[0] for row in cur.fetchall()], sessions_before)
             cur.execute("SELECT to_jsonb(e) FROM agent_events e ORDER BY seq")
             self.assertEqual(cur.fetchall(), history_before)
+        migrate.up(target=103, quiet=True)
+        with db.transaction() as cur:
+            cur.execute(
+                "UPDATE thread_sessions SET provider_session_id = 'resumed-62' WHERE model = 'gpt-6.2-astra'"
+            )
+        self.assertEqual(migrate.up(target=104, quiet=True), [104])
+        with db.transaction() as cur:
+            for runtime in ("codex", "codex-2", "codex-3"):
+                cur.execute(
+                    "SELECT effort, provider_session_id FROM thread_sessions"
+                    " WHERE agent_runtime = %s AND model = 'gpt-6.3-astra'", (runtime,),
+                )
+                self.assertEqual(cur.fetchall(), [("high-fast", None)])
+                cur.execute(
+                    "SELECT revision, agent_effort FROM web_apps"
+                    " WHERE agent_runtime = %s AND agent_model = 'gpt-6.3-astra'", (runtime,),
+                )
+                self.assertEqual(cur.fetchall(), [(7, "high-fast")])
+                cur.execute(
+                    "SELECT effort FROM schedules WHERE agent_runtime = %s AND model = 'gpt-6.3-astra'", (runtime,),
+                )
+                self.assertEqual(cur.fetchall(), [("high-fast",)])
+        with self.assertRaises(Exception):
+            with db.transaction() as cur:
+                cur.execute("INSERT INTO thread_sessions (thread_id, agent_runtime, model, effort)"
+                            " VALUES ('retired-astra', 'codex', 'gpt-6.2-astra', 'high')")
+        migrate.up(quiet=True)
+        with db.transaction() as cur:
             for runtime, models in SESSION_OPTIONS.items():
                 for model, efforts in models.items():
                     for effort in efforts:

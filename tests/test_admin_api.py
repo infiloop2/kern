@@ -59,9 +59,9 @@ def save_approved_openai_account(account_id: str, **extra: Any) -> None:
 # One offered (model, effort) pair per runtime for tests that do not care
 # which configuration a thread runs.
 DEFAULT_SESSION_OPTIONS = {
-    "codex": ("gpt-6.2-astra", "high"),
-    "codex-2": ("gpt-6.2-astra", "high"),
-    "codex-3": ("gpt-6.2-astra", "high"),
+    "codex": ("gpt-6.3-astra", "high"),
+    "codex-2": ("gpt-6.3-astra", "high"),
+    "codex-3": ("gpt-6.3-astra", "high"),
     "claude_code": ("claude-opus-5-5", "high"),
     "grok": ("grok-4.7", "high"),
     "grok-2": ("grok-4.7", "high"),
@@ -1485,7 +1485,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                     "operator_sent_message": True,
                     "message": "from app",
                     "agent_runtime": "codex",
-                    "model": "gpt-6.2-astra",
+                    "model": "gpt-6.3-astra",
                     "effort": "high",
                 },
             )
@@ -1522,7 +1522,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
             "operator_sent_message": True,
             "message": "from app",
             "agent_runtime": "codex",
-            "model": "gpt-6.2-astra",
+            "model": "gpt-6.3-astra",
             "effort": "high",
         }
         with patch.object(
@@ -1548,7 +1548,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                     "operator_sent_message": True,
                     "message": "from app",
                     "agent_runtime": "codex",
-                    "model": "gpt-6.2-astra",
+                    "model": "gpt-6.3-astra",
                     "effort": "high",
                 },
             )
@@ -1607,7 +1607,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                 {
                     "message": "too long",
                     "agent_runtime": "codex",
-                    "model": "gpt-6.2-astra",
+                    "model": "gpt-6.3-astra",
                     "effort": "high",
                 },
             )
@@ -2590,7 +2590,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         invalid = [
             {"model": "gpt-6-luna", "effort": "ultra"},
             {"model": "claude-opus-5-5", "effort": "high"},
-            {"model": "gpt-6.2-astra"},
+            {"model": "gpt-6.3-astra"},
             {"effort": "high"},
             {"model": None, "effort": None},
         ]
@@ -2610,7 +2610,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         body = {
             "message": "first",
             "agent_runtime": "codex",
-            "model": "gpt-6.2-astra",
+            "model": "gpt-6.3-astra",
             "effort": "high",
         }
         path = "/v1/threads/thread-fixed-options/messages"
@@ -2631,7 +2631,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
             self.mock_memory_recall.reset_mock()
             for fields in (
                 {"model": "gpt-6.2-sol", "effort": "high"},
-                {"model": "gpt-6.2-astra", "effort": "max"},
+                {"model": "gpt-6.3-astra", "effort": "max"},
                 {"agent_runtime": "claude_code", "model": "claude-opus-5-5", "effort": "high"},
             ):
                 with self.subTest(fields=fields):
@@ -2645,7 +2645,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
             self.assertEqual(launch.call_args.args[0].server.messages, ["matching repeat", "continue", "continue", "continue"])
             with self.assertRaises(urllib.error.HTTPError) as partial_error:
                 self.request(
-                    "POST", path, {"message": "partial conflict", "model": "gpt-6.2-astra"}
+                    "POST", path, {"message": "partial conflict", "model": "gpt-6.3-astra"}
                 )
             self.assertEqual(partial_error.exception.code, 400)
             self.assertIn("must be provided together", partial_error.exception.read().decode())
@@ -2735,7 +2735,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         seed_thread_session(
             "thread-switchable",
             "codex",
-            model="gpt-6.2-astra",
+            model="gpt-6.3-astra",
             effort="high",
             provider_session_id="old-provider-session",
         )
@@ -2814,7 +2814,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         self.assertEqual(change["title"], "Agent provider changed")
         self.assertEqual(change["kind"], "status")
         self.assertEqual(change["phase"], "completed")
-        self.assertIn("Codex · gpt-6.2-astra · high", change["detail"])
+        self.assertIn("Codex · gpt-6.3-astra · high", change["detail"])
         self.assertIn("Claude Code · claude-opus-5-5 · max", change["detail"])
         visible_messages = [
             event["payload"]["message"]
@@ -3061,7 +3061,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                 {
                     "message": "unowned",
                     "agent_runtime": "codex",
-                    "model": "gpt-6.2-astra",
+                    "model": "gpt-6.3-astra",
                     "effort": "high",
                 },
             )
@@ -3183,7 +3183,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
             self.workspace_request(
                 "POST",
                 "/v1/threads/thread-partial-options/messages",
-                {"message": "first", "agent_runtime": "codex", "model": "gpt-6.2-astra", "operator_sent_message": True},
+                {"message": "first", "agent_runtime": "codex", "model": "gpt-6.3-astra", "operator_sent_message": True},
             )
 
         self.assertEqual(error.exception.status, HTTPStatus.BAD_REQUEST)
@@ -3303,7 +3303,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
             {
                 "thread_id": "thread-t1",
                 "agent_runtime": "codex",
-                "model": "gpt-6.2-astra",
+                "model": "gpt-6.3-astra",
                 "effort": "high",
                 "last_used_at": "2026-06-08T00:00:03Z",
                 "status": "idle",
@@ -3370,7 +3370,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
             for n in range(map_limit + 5):
                 state.save_thread_session(
                     cur, "codex", f"thread-codex-chat-{n}", f"thread_{n}",
-                    f"2026-06-08T{n // 60:02d}:{n % 60:02d}:00Z", "gpt-6.2-astra", "high",
+                    f"2026-06-08T{n // 60:02d}:{n % 60:02d}:00Z", "gpt-6.3-astra", "high",
                 )
                 state.save_thread_session(
                     cur, "claude_code", f"thread-claude-chat-{n}", f"session_{n}",
@@ -3473,7 +3473,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         seed_thread_session(
             "thread-switched",
             "codex",
-            model="gpt-6.2-astra",
+            model="gpt-6.3-astra",
             effort="high",
             provider_session_id="codex-session",
         )
@@ -3988,7 +3988,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                 {
                     "message": "hello",
                     "agent_runtime": "codex",
-                    "model": "gpt-6.2-astra",
+                    "model": "gpt-6.3-astra",
                     "effort": "high",
                 },
             )
@@ -4000,7 +4000,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                 {
                     "message": "hello",
                     "agent_runtime": "codex",
-                    "model": "gpt-6.2-astra",
+                    "model": "gpt-6.3-astra",
                     "effort": "high",
                 },
                 None,
@@ -4016,7 +4016,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                     "operator_sent_message": True,
                     "message": "hello",
                     "agent_runtime": "codex",
-                    "model": "gpt-6.2-astra",
+                    "model": "gpt-6.3-astra",
                     "effort": "high",
                 },
             )

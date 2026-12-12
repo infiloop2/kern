@@ -19,7 +19,7 @@ can break when a harness package is upgraded.
 
 | Harness | Package | Pinned version | Runtime id | Adapter |
 | --- | --- | --- | --- | --- |
-| Codex | `@openai/codex` | `0.169.0` | `codex`, `codex-2`, `codex-3` | `host/runtime/agent_runtime/codex_app_server.py` |
+| Codex | `@openai/codex` | `0.177.1` | `codex`, `codex-2`, `codex-3` | `host/runtime/agent_runtime/codex_app_server.py` |
 | Claude Code | `@anthropic-ai/claude-code` | `2.1.322` | `claude_code` | `host/runtime/agent_runtime/claude_code.py` |
 | Grok Build | `@xai-official/grok` | `1.0.70` | `grok`, `grok-2` | `host/runtime/agent_runtime/grok_agent.py` |
 | Hermes | `hermes-agent[bedrock,mcp]` | `0.19.0` | `hermes` | `host/runtime/agent_runtime/hermes_agent.py` |
@@ -94,7 +94,7 @@ Expected methods:
 | `turn/start` | Accepts `threadId`, text input, and the selected `model`, reasoning `effort`, and `serviceTier` for speed presets. Returns `turn.id`. It may emit notifications before the response. |
 | `turn/steer` | Accepts `threadId`, `expectedTurnId`, and text input. The submitting API request waits for its JSON-RPC response; `no active turn` is returned to the caller as a retryable `409`, not retained by a host mailbox. |
 
-Kern offers `gpt-6.2-sol` and `gpt-6.2-astra`
+Kern offers `gpt-6.2-sol` and `gpt-6.3-astra`
 with `high`, `max`, `ultra`, `high-fast`, and `high-ultrafast`.
 `gpt-6-luna` offers `high` and `max`. All three Codex accounts default to
 `gpt-6.2-sol`.
@@ -104,7 +104,7 @@ and `high-ultrafast` to High reasoning with `serviceTier: "ultrafast"`.
 High, Max, and Ultra keep the normal behavior without a speed override.
 Changing runtime, model, or preset starts a fresh provider session; resuming
 keeps the selected preset. Ultra is Codex's delegation mode, independent of Ultrafast.
-The pinned 0.169.0 CLI enables the `fast_mode` and `ultrafast_mode` features by
+The pinned 0.177.1 CLI enables the `fast_mode` and `ultrafast_mode` features by
 default and gates them independently, so Kern adds no
 feature flag to its managed config. The app-server accepts the service tier as a string. Kern does not filter these presets by plan, workspace, model catalog, or rollout, and does
 not retry unsupported requests with a different model or tier. Codex's error
