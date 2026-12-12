@@ -53,15 +53,6 @@ let showingActivity = false;
 let activityToggleSequence = 0;
 let sessionOptions = {};
 let activeRuntimes = null;
-const DEFAULT_MODELS = Object.freeze({
-  codex: "gpt-6.2-sol",
-  "codex-2": "gpt-6.2-sol",
-  "codex-3": "gpt-6.2-sol",
-  claude_code: "claude-opus-5-5",
-  grok: "grok-4.7",
-  "grok-2": "grok-4.7",
-  hermes: "us.moonshotai.kimi-k3.1",
-});
 // Captured on first render, before any "(not activated)" suffix is applied.
 const RUNTIME_OPTION_LABELS = new Map();
 let pendingAttachments = [];
@@ -567,7 +558,7 @@ function applyRuntimeAvailability() {
   // selection and let updateComposerActions() hold Send closed rather than
   // pretending a deactivated runtime is usable.
   if (selectedThreadId === null && !runtimeRunnable(select.value)) {
-    const usable = Object.keys(sessionOptions).find(runtimeRunnable);
+    const usable = firstAvailableRuntime();
     if (usable) {
       select.value = usable;
       // The model and effort still belong to the runtime we just left, so the
@@ -580,7 +571,7 @@ function applyRuntimeAvailability() {
 
 function firstAvailableRuntime() {
   const offered = Object.keys(sessionOptions);
-  return offered.find(runtimeRunnable) || offered[0] || "codex";
+  return window.KernHost.preferredAgentRuntime(offered.filter(runtimeRunnable));
 }
 
 function setSessionOptions(preferredModel, preferredEffort) {
@@ -607,10 +598,11 @@ function setSessionOptions(preferredModel, preferredEffort) {
     return;
   }
   const defaultingNewThread = selectedThreadId === null && !preferredModel;
+  const defaultModel = window.KernHost.newAgentModels[runtime];
   const model = preferredModel && modelValues.includes(preferredModel)
     ? preferredModel
-    : defaultingNewThread
-      ? (modelValues.includes(DEFAULT_MODELS[runtime]) ? DEFAULT_MODELS[runtime] : modelValues[0])
+    : defaultingNewThread && modelValues.includes(defaultModel)
+      ? defaultModel
       : modelValues[0];
   $("new-task-model").innerHTML = modelValues
     .map(value => `<option value="${esc(value)}">${esc(modelLabel(runtime, value))}</option>`)
@@ -1459,7 +1451,7 @@ function startNewThread() {
   // them would start the thread's session on a runtime and model the operator
   // never chose. The reset belongs here rather than on the in-panel button
   // because the host navigation starts threads through the same function.
-  $("new-task-runtime").value = firstAvailableRuntime();
+  $("new-task-runtime").value = firstAvailableRuntime() || "codex";
   setSessionOptions();
   window.KernHost.navigateWorkspace("chat");
 }

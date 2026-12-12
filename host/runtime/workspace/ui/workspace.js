@@ -507,9 +507,7 @@
     const runtimes = allRuntimes.filter(value => (
       !scheduleRuntimeUnavailable(value, runtime) || value === runtime
     ));
-    const chosen = runtime
-      || runtimes.find(value => !scheduleRuntimeUnavailable(value, null))
-      || runtimes[0];
+    const chosen = runtime || window.KernHost.preferredAgentRuntime(runtimes);
     fillSelect(
       $("schedule-runtime"),
       runtimes,
@@ -518,7 +516,9 @@
     );
     const selectedRuntime = $("schedule-runtime").value;
     const models = Object.keys(state.sessionOptions[selectedRuntime] || {});
-    fillSelect($("schedule-model"), models, model && models.includes(model) ? model : models[0]);
+    const preferred = model || (state.creating && selectedRuntime.startsWith("codex")
+      ? window.KernHost.newAgentModels[selectedRuntime] : models[0]);
+    fillSelect($("schedule-model"), models, models.includes(preferred) ? preferred : models[0]);
     const efforts = state.sessionOptions[selectedRuntime]?.[$("schedule-model").value] || [];
     fillSelect($("schedule-effort"), efforts, effort && efforts.includes(effort) ? effort : efforts[0]);
     syncMessageField();

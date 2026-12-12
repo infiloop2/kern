@@ -365,6 +365,13 @@ class MigrateRunnerTests(unittest.TestCase):
                         "INSERT INTO thread_sessions (agent_runtime, thread_id, model, effort)"
                         " VALUES (%s, 'retired', %s, 'high')", (runtime, old),
                     )
+        for model in ("gpt-6.2-sol", "gpt-6-luna"):
+            with self.subTest(persistent=model), self.assertRaises(Exception):
+                with db.transaction() as cur:
+                    cur.execute(
+                        "INSERT INTO thread_sessions (agent_runtime, thread_id, model, effort)"
+                        " VALUES ('codex', 'invalid-persistent', %s, 'persistent')", (model,),
+                    )
         for effort in ("ultra", "high-fast", "high-ultrafast"):
             with self.subTest(luna_effort=effort), self.assertRaises(Exception):
                 with db.transaction() as cur:

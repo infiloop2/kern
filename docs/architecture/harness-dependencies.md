@@ -96,12 +96,19 @@ Expected methods:
 
 Kern offers `gpt-6.2-sol` and `gpt-6.3-astra`
 with `high`, `max`, `ultra`, `high-fast`, and `high-ultrafast`.
-`gpt-6-luna` offers `high` and `max`. All three Codex accounts default to
-`gpt-6.2-sol`.
+`gpt-6-luna` offers `high` and `max`. New chats and standing agents
+prefer the first active Codex account, then Claude Code, Grok, and Hermes.
+All three Codex accounts preselect `gpt-6.3-astra` in these forms.
+Web Apps default to `gpt-6.2-sol` on Codex.
 
 The adapter maps `high-fast` to High reasoning with `serviceTier: "fast"`,
 and `high-ultrafast` to High reasoning with `serviceTier: "ultrafast"`.
-High, Max, and Ultra keep the normal behavior without a speed override.
+High, Max, Ultra, and Persistent send no speed override.
+Only `gpt-6.3-astra` offers `persistent`. Codex can sleep and resume within
+the same live turn. Kern shows the expected wake time in UTC when available.
+The turn continues to occupy a runtime slot while waiting. A follow-up can
+wake it early. A host restart interrupts the turn and normal recovery applies.
+Persistent can use significantly more tokens on long tasks.
 Changing runtime, model, or preset starts a fresh provider session; resuming
 keeps the selected preset. Ultra is Codex's delegation mode, independent of Ultrafast.
 The pinned 0.177.1 CLI enables the `fast_mode` and `ultrafast_mode` features by

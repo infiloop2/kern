@@ -38,6 +38,7 @@ from host.runtime.agent_runtime import token_usage
 
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import json
 from pathlib import PurePosixPath
 import queue
@@ -1261,6 +1262,13 @@ def _codex_item_activity_unchecked(
     elif item_type == "sleep":
         kind, title = "wait", "Waiting"
         detail = item.get("reason") or item.get("duration")
+        started, duration = item.get("startedAtMs"), item.get("durationMs")
+        if phase == "started" and type(started) is int and type(duration) is int and duration > 0:
+            try:
+                wake = datetime.fromtimestamp((started + duration) / 1000, timezone.utc)
+                title = f"Waiting until {wake:%Y-%m-%d %H:%M:%S} UTC"
+            except (OverflowError, OSError, ValueError):
+                pass  # Keep the generic wait activity for invalid provider timestamps.
     elif item_type == "contextCompaction":
         kind, title = "status", "Compacted context"
     elif item_type == "enteredReviewMode":

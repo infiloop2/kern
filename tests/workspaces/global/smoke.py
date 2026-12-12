@@ -72,7 +72,7 @@ def route_workspace_api(
             # Hermes is deliberately left deactivated so the smoke covers the
             # gated rendering for real; no journey selects it.
             return {
-                "session_options": schedule_session_options(),
+                "session_options": dict(sorted(schedule_session_options().items())),
                 "active_runtimes": ["codex"] if DEMO_MODE else ["claude_code", "codex"],
             }
         if relative == "schedules":
@@ -573,6 +573,8 @@ def desktop_smoke(page: Any) -> None:
     expect(surface.locator("#global-title")).to_have_text("Standing agents")
     expect(page).to_have_url(re.compile(r"#scheduled-agents$"))
     expect(surface.locator("#schedule-name")).to_be_focused()
+    expect(surface.locator("#schedule-runtime")).to_have_value("codex")
+    expect(surface.locator("#schedule-model")).to_have_value("gpt-6.3-astra")
     expect(surface.locator(".schedule-trigger")).to_have_count(0)
     surface.get_by_role("button", name="Add trigger", exact=True).click()
     expect(surface.locator("#schedule-enabled")).to_have_count(0)

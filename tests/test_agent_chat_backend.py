@@ -50,17 +50,17 @@ class AgentChatBackendTests(unittest.TestCase):
                 "session_options": {
                     "codex": {
                         "gpt-6.2-sol": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
-                        "gpt-6.3-astra": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
+                        "gpt-6.3-astra": ["high", "max", "ultra", "persistent", "high-fast", "high-ultrafast"],
                         "gpt-6-luna": ["high", "max"],
                     },
                     "codex-2": {
                         "gpt-6.2-sol": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
-                        "gpt-6.3-astra": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
+                        "gpt-6.3-astra": ["high", "max", "ultra", "persistent", "high-fast", "high-ultrafast"],
                         "gpt-6-luna": ["high", "max"],
                     },
                     "codex-3": {
                         "gpt-6.2-sol": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
-                        "gpt-6.3-astra": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
+                        "gpt-6.3-astra": ["high", "max", "ultra", "persistent", "high-fast", "high-ultrafast"],
                         "gpt-6-luna": ["high", "max"],
                     },
                     "claude_code": {
@@ -194,9 +194,7 @@ class AgentChatBackendTests(unittest.TestCase):
 
     def test_composer_restores_the_new_thread_draft_on_startup(self) -> None:
         source = (CHAT_DIR / "ui" / "agent_chat.js").read_text()
-        self.assertIn('codex: "gpt-6.2-sol"', source)
-        self.assertIn('claude_code: "claude-opus-5-5"', source)
-        self.assertIn('hermes: "us.moonshotai.kimi-k3.1"', source)
+        self.assertIn("window.KernHost.newAgentModels[runtime]", source)
         self.assertIn('defaultingNewThread && efforts.includes("high")', source)
         startup = source.rsplit("setSessionOptions();", 1)[1]
         self.assertLess(

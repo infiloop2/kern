@@ -127,21 +127,30 @@ class RuntimeListTests(unittest.TestCase):
                 ("const runtimeLabel = runtime => ({", INTERACTIVE_RUNTIMES),
         }
 
-    def test_the_browser_default_models_agree(self) -> None:
-        # Chat and the Web App builder preselect a model before the options
-        # request returns, so they carry their own copy of the defaults.
-        for path in (
-            "host/runtime/workspace/chat/ui/agent_chat.js",
-            "host/runtime/workspace/web_apps/ui/personal_web_app_builder.js",
+    def test_browser_defaults_follow_runtime_order_and_use_offered_models(self) -> None:
+        agent_models = {
+            runtime: "gpt-6.3-astra" if RUNTIMES[runtime].provider == "openai" else model
+            for runtime, model in DEFAULT_INTERACTIVE_MODELS.items()
+        }
+        for path, name, expected in (
+            ("host/runtime/admin_api/admin_ui/app.js", "NEW_AGENT_MODELS", agent_models),
+            (
+                "host/runtime/workspace/web_apps/ui/personal_web_app_builder.js",
+                "DEFAULT_MODELS",
+                DEFAULT_INTERACTIVE_MODELS,
+            ),
         ):
             source = (REPO_ROOT / path).read_text()
-            block = source.split("DEFAULT_MODELS = Object.freeze({", 1)[1].split("})", 1)[0]
+            block = source.split(f"{name} = Object.freeze({{", 1)[1].split("})", 1)[0]
             declared = {
                 runtime.strip().strip('"'): model
                 for runtime, model in re.findall(r'([\w"-]+):\s*"([^"]+)"', block)
             }
             with self.subTest(path=path):
-                self.assertEqual(declared, DEFAULT_INTERACTIVE_MODELS)
+                self.assertEqual(tuple(declared), INTERACTIVE_RUNTIMES)
+                self.assertEqual(declared, expected)
+                for runtime, model in declared.items():
+                    self.assertIn(model, INTERACTIVE_SESSION_OPTIONS[runtime])
 
     def test_the_root_grok_launchers_accept_exactly_the_grok_runtimes(self) -> None:
         # Both helpers validate against a literal allowlist: they run as root
@@ -180,17 +189,17 @@ class SessionOptionsTests(unittest.TestCase):
             {
                 "codex": {
                     "gpt-6.2-sol": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
-                    "gpt-6.3-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
+                    "gpt-6.3-astra": ("high", "max", "ultra", "persistent", "high-fast", "high-ultrafast"),
                     "gpt-6-luna": ("high", "max"),
                 },
                 "codex-2": {
                     "gpt-6.2-sol": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
-                    "gpt-6.3-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
+                    "gpt-6.3-astra": ("high", "max", "ultra", "persistent", "high-fast", "high-ultrafast"),
                     "gpt-6-luna": ("high", "max"),
                 },
                 "codex-3": {
                     "gpt-6.2-sol": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
-                    "gpt-6.3-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
+                    "gpt-6.3-astra": ("high", "max", "ultra", "persistent", "high-fast", "high-ultrafast"),
                     "gpt-6-luna": ("high", "max"),
                 },
                 "claude_code": {
@@ -250,6 +259,13 @@ class SessionOptionsTests(unittest.TestCase):
         self.assertEqual(
             schedule_session_options()["codex"], public_session_options()["codex"]
         )
+
+    def test_persistent_is_exclusive_to_astra(self) -> None:
+        for runtime in ("codex", "codex-2", "codex-3"):
+            for model in ("gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"):
+                with self.subTest(runtime=runtime, model=model):
+                    error = session_config_error(runtime, model, "persistent")
+                    self.assertEqual(error is None, model == "gpt-6.3-astra")
 
     def test_rejects_cross_runtime_and_unsupported_luna_presets(self) -> None:
         self.assertIsNone(session_config_error("codex", "gpt-6.2-sol", "ultra"))
@@ -337,7 +353,7 @@ class SessionOptionsTests(unittest.TestCase):
     def test_public_options_are_json_facing_copies(self) -> None:
         options = public_session_options()
         self.assertEqual(options["codex"]["gpt-6-luna"], ["high", "max"])
-        self.assertEqual(options["codex"]["gpt-6.3-astra"], ["high", "max", "ultra", "high-fast", "high-ultrafast"])
+        self.assertEqual(options["codex"]["gpt-6.3-astra"], ["high", "max", "ultra", "persistent", "high-fast", "high-ultrafast"])
         self.assertEqual(
             options["claude_code"]["claude-fable-5-2"],
             ["high", "max", "ultracode"],
@@ -347,7 +363,7 @@ class SessionOptionsTests(unittest.TestCase):
         schedule_session_options()["script"]["bash"].append("invalid")
         self.assertEqual(SESSION_OPTIONS["codex"]["gpt-6-luna"], ("high", "max"))
         self.assertEqual(
-            SESSION_OPTIONS["codex"]["gpt-6.3-astra"], ("high", "max", "ultra", "high-fast", "high-ultrafast")
+            SESSION_OPTIONS["codex"]["gpt-6.3-astra"], ("high", "max", "ultra", "persistent", "high-fast", "high-ultrafast")
         )
         self.assertEqual(SESSION_OPTIONS["script"]["bash"], ("fixed",))
 
