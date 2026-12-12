@@ -49,14 +49,14 @@ class TurnRetryTests(unittest.TestCase):
         self.enterContext(patch.object(orchestrator, 'live_thread_ids', return_value=set()))
         self.clock = self.enterContext(patch.object(retries.time, 'time', return_value=1000))
         self.config = {'run_number': 4, 'status': 'idle', 'agent_runtime': 'codex',
-                       'model': 'gpt-6.2-astra', 'effort': 'high'}
+                       'model': 'gpt-6.3-astra', 'effort': 'high'}
         self.enterContext(patch.object(threads.state, 'thread_session_config', side_effect=lambda *args: self.config))
         self.send = self.enterContext(patch.object(threads, 'send_thread_message'))
         self.report = self.enterContext(patch.object(threads.host_errors, 'report_warning'))
 
     def schedule(self, thread='thread-1', attempts=0, error='provider at capacity'):
         self.saved[thread] = {'attempts': attempts, 'pending': None}
-        check = retries.record_outcome(MagicMock(), thread, 'codex', 'gpt-6.2-astra', 'high', 4, error)
+        check = retries.record_outcome(MagicMock(), thread, 'codex', 'gpt-6.3-astra', 'high', 4, error)
         return check or retries.current(thread)
 
     def due(self, attempts):
@@ -70,7 +70,7 @@ class TurnRetryTests(unittest.TestCase):
             self.assertEqual(body['kern_notice']['kind'], 'retry')
             self.assertIn(f'automatic retry {retry_attempt}/5', body['message'])
             retries.claim(MagicMock(), recovery)
-            retries.record_outcome(MagicMock(), thread_id, 'codex', 'gpt-6.2-astra', 'high', 4, 'still at capacity')
+            retries.record_outcome(MagicMock(), thread_id, 'codex', 'gpt-6.3-astra', 'high', 4, 'still at capacity')
 
         self.send.side_effect = fail_turn
         self.schedule()
@@ -156,7 +156,7 @@ class TurnRetryTests(unittest.TestCase):
         self.send.assert_not_called()
 
     def test_apps_and_schedules_refuse_pending_retries_before_writing(self):
-        schedule_row = (1, 'Research', [], 'codex', 'gpt-6.2-astra', 'high', 1,
+        schedule_row = (1, 'Research', [], 'codex', 'gpt-6.3-astra', 'high', 1,
                         None, None, None, '', '', 'schedule-1', '')
         for backend, target, row, action in [
             (apps, 'app-1', (1,), lambda: apps.set_web_app_archived('app-1', True)),

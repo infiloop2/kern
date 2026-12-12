@@ -1439,8 +1439,8 @@ class CodexAppServerTests(unittest.TestCase):
                         _, output = run_turn(server, "do the task", existing, "gpt-6.2-sol", preset, lambda _: None)
                         self.assertEqual(output, "Final answer")
 
-    def test_codex_6_2_presets_on_new_and_resumed_turns(self) -> None:
-        for model in ("gpt-6.2-sol", "gpt-6.2-astra"):
+    def test_sol_and_astra_presets_on_new_and_resumed_turns(self) -> None:
+        for model in ("gpt-6.2-sol", "gpt-6.3-astra"):
             for preset in ("high", "max", "ultra", "high-fast", "high-ultrafast"):
                 script = FAKE_APP_SERVER.replace("gpt-6.2-sol", model)
                 effort = "high" if preset.startswith("high-") else preset
@@ -2071,7 +2071,7 @@ for line in sys.stdin:
                 server,
                 "do the task",
                 None,
-                "gpt-6.2-astra",
+                "gpt-6.3-astra",
                 "high",
                 messages.append,
             )

@@ -180,17 +180,17 @@ class SessionOptionsTests(unittest.TestCase):
             {
                 "codex": {
                     "gpt-6.2-sol": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
-                    "gpt-6.2-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
+                    "gpt-6.3-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
                     "gpt-6-luna": ("high", "max"),
                 },
                 "codex-2": {
                     "gpt-6.2-sol": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
-                    "gpt-6.2-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
+                    "gpt-6.3-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
                     "gpt-6-luna": ("high", "max"),
                 },
                 "codex-3": {
                     "gpt-6.2-sol": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
-                    "gpt-6.2-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
+                    "gpt-6.3-astra": ("high", "max", "ultra", "high-fast", "high-ultrafast"),
                     "gpt-6-luna": ("high", "max"),
                 },
                 "claude_code": {
@@ -337,7 +337,7 @@ class SessionOptionsTests(unittest.TestCase):
     def test_public_options_are_json_facing_copies(self) -> None:
         options = public_session_options()
         self.assertEqual(options["codex"]["gpt-6-luna"], ["high", "max"])
-        self.assertEqual(options["codex"]["gpt-6.2-astra"], ["high", "max", "ultra", "high-fast", "high-ultrafast"])
+        self.assertEqual(options["codex"]["gpt-6.3-astra"], ["high", "max", "ultra", "high-fast", "high-ultrafast"])
         self.assertEqual(
             options["claude_code"]["claude-fable-5-2"],
             ["high", "max", "ultracode"],
@@ -347,7 +347,7 @@ class SessionOptionsTests(unittest.TestCase):
         schedule_session_options()["script"]["bash"].append("invalid")
         self.assertEqual(SESSION_OPTIONS["codex"]["gpt-6-luna"], ("high", "max"))
         self.assertEqual(
-            SESSION_OPTIONS["codex"]["gpt-6.2-astra"], ("high", "max", "ultra", "high-fast", "high-ultrafast")
+            SESSION_OPTIONS["codex"]["gpt-6.3-astra"], ("high", "max", "ultra", "high-fast", "high-ultrafast")
         )
         self.assertEqual(SESSION_OPTIONS["script"]["bash"], ("fixed",))
 

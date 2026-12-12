@@ -54,7 +54,7 @@ from host.runtime.core.state import (
 
 # The default (model, effort) per runtime for seeded threads and turns.
 DEFAULT_SESSION = {
-    "codex": ("gpt-6.2-astra", "high"),
+    "codex": ("gpt-6.3-astra", "high"),
     "claude_code": ("claude-opus-5-5", "high"),
     "grok": ("grok-4.7", "high"),
     "hermes": ("qwen.qwen3-coder-next", "high"),
@@ -609,7 +609,7 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual(response["thread"]["thread_id"], "thread-chat")
             self.wait_until_idle("thread-chat")
 
-        self.assertEqual(observed_config, [("gpt-6.2-astra", "high")])
+        self.assertEqual(observed_config, [("gpt-6.3-astra", "high")])
         events = thread_events("thread-chat")
         self.assertEqual(
             event_summary(events),
@@ -1491,7 +1491,7 @@ class OrchestratorTests(unittest.TestCase):
                         " ('thread-73', TRUE, NULL)")
             for n in (71, 72, 73):
                 state.save_thread_session(cur, "codex", f"thread-{n}", f"session-{n}",
-                                          state.utc_now(), "gpt-6.2-astra", "high")
+                                          state.utc_now(), "gpt-6.3-astra", "high")
         self.assertEqual([t[0] for t in state.codex_cleanup_candidates("codex") if t[2]], ["thread-71"])
         with state.mutation() as cur:
             for n in (72, 73):
@@ -1506,7 +1506,7 @@ class OrchestratorTests(unittest.TestCase):
         with state.mutation() as cur:
             cur.execute("INSERT INTO chat_threads (thread_id, archived, archived_at)"
                         " VALUES ('thread-71', TRUE, CURRENT_TIMESTAMP - INTERVAL '8 days')")
-            state.save_thread_session(cur, "codex", "thread-71", "session-71", state.utc_now(), "gpt-6.2-astra", "high")
+            state.save_thread_session(cur, "codex", "thread-71", "session-71", state.utc_now(), "gpt-6.3-astra", "high")
         with patch.object(chat, "call_admin_api", return_value={"thread": {"status": "idle"}}):
             chat.archive_chat_thread("thread-71")
             self.assertEqual([t[0] for t in state.codex_cleanup_candidates("codex") if t[2]], ["thread-71"])
@@ -1521,13 +1521,13 @@ class OrchestratorTests(unittest.TestCase):
             app_id = apps.create_web_app()["app_id"]
         schedule = schedules.create_schedule({
             "name": "Archive cleanup", "triggers": [], "agent_runtime": "codex",
-            "model": "gpt-6.2-astra", "effort": "high",
+            "model": "gpt-6.3-astra", "effort": "high",
         }, actor="user")
         schedule_id = schedule["thread_id"]
         with state.mutation() as cur:
             for thread_id in (app_id, schedule_id):
                 state.save_thread_session(cur, "codex", thread_id, "session-" + thread_id,
-                                          state.utc_now(), "gpt-6.2-astra", "high")
+                                          state.utc_now(), "gpt-6.3-astra", "high")
         with patch.object(apps, "call_admin_api", return_value={"thread": {"status": "idle"}}):
             apps.set_web_app_archived(app_id, True)
         with patch.object(schedules, "call_admin_api", return_value={"thread": {"status": "idle"}}):
@@ -1558,7 +1558,7 @@ class OrchestratorTests(unittest.TestCase):
         with state.mutation() as cur:
             cur.execute("INSERT INTO chat_threads (thread_id, archived, archived_at)"
                         " VALUES (%s, TRUE, CURRENT_TIMESTAMP - INTERVAL '8 days')", (thread_id,))
-            state.save_thread_session(cur, "codex", thread_id, "retired-session", state.utc_now(), "gpt-6.2-astra", "high")
+            state.save_thread_session(cur, "codex", thread_id, "retired-session", state.utc_now(), "gpt-6.3-astra", "high")
             state.append_agent_event(cur, "thread.message", thread_id, {
                 "source": "user", "message": "Keep the deployment paused until Friday.",
             })
@@ -1623,7 +1623,7 @@ class OrchestratorTests(unittest.TestCase):
     def test_large_codex_session_rotates_and_next_send_receives_history(self) -> None:
         schedule = schedules.create_schedule({
             "name": "Long-lived Codex", "triggers": [{"type": "daily", "times": [f"{hour:02}:00" for hour in range(24)], "prompt": "continue the work"}],
-            "agent_runtime": "codex", "model": "gpt-6.2-astra", "effort": "high",
+            "agent_runtime": "codex", "model": "gpt-6.3-astra", "effort": "high",
         }, actor="user")
         for thread_id in ("thread-rotation", schedule["thread_id"]):
             with self.subTest(thread_id=thread_id):
@@ -1680,7 +1680,7 @@ class OrchestratorTests(unittest.TestCase):
         with state.mutation() as cur:
             state.save_thread_session(
                 cur, "codex", thread_id, "deleted-session", state.utc_now(),
-                "gpt-6.2-astra", "high",
+                "gpt-6.3-astra", "high",
             )
             state.append_agent_event(
                 cur, "thread.message", thread_id,

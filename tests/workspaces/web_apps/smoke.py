@@ -1485,7 +1485,7 @@ def desktop_smoke(page: Any) -> None:
     page.evaluate(
         """appId => window.KernHost.api(
           "PUT", `/v1/workspace/web-apps/apps/${encodeURIComponent(appId)}/agent-settings`,
-          {agent_runtime: "codex", model: "gpt-6.2-astra", effort: "high"},
+          {agent_runtime: "codex", model: "gpt-6.3-astra", effort: "high"},
         ).then(() => window.KernWebApps.refresh())""",
         first_app,
     )
@@ -1538,7 +1538,7 @@ def desktop_smoke(page: Any) -> None:
             f"generated app should have one sanitized stylesheet, got {generated_sheet_count}"
         )
     expect(frame.locator("#runtime")).to_be_enabled()
-    expect(frame.locator("#model")).to_have_value("gpt-6.2-astra")
+    expect(frame.locator("#model")).to_have_value("gpt-6.3-astra")
     # A provider the operator has not activated is omitted from the selector.
     hermes = frame.locator("#runtime option[value='hermes']")
     expect(hermes).to_have_count(0)

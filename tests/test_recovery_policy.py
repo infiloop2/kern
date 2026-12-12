@@ -7,7 +7,7 @@ from host.runtime.agent_runtime import recovery_policy as policy
 
 
 class RecoveryPolicyTests(unittest.TestCase):
-    def snapshot(self, runtime, usage, model="gpt-6.2-astra", since=1000):
+    def snapshot(self, runtime, usage, model="gpt-6.3-astra", since=1000):
         key = "codex_usage" if runtime.startswith("codex") else "grok_usage" if runtime.startswith("grok") else "claude_usage"
         return policy.usage_snapshot(runtime, model, {key: {
             "last_checked_at": datetime.fromtimestamp(1000, timezone.utc).isoformat(), **usage,
@@ -54,7 +54,7 @@ class RecoveryPolicyTests(unittest.TestCase):
         self.assertIsNone(self.snapshot("grok", {"usage_percent": 100, "resets_at": 900}).reset(1000))
 
     def test_switches_codex_and_grok_only_to_enabled_compatible_capacity(self):
-        for runtime, model, target in (("codex", "gpt-6.2-astra", "codex-2"),
+        for runtime, model, target in (("codex", "gpt-6.3-astra", "codex-2"),
                                        ("grok", "grok-4.7", "grok-2")):
             with self.subTest(runtime=runtime), \
                     patch.object(policy, "fresh_usage", side_effect=[policy.Usage(((100, 5000),)), policy.Usage(((99, None),))]), \
@@ -71,12 +71,12 @@ class RecoveryPolicyTests(unittest.TestCase):
     def test_uncertain_current_or_below_100_never_switches(self):
         for usage in (None, policy.Usage(((99, 5000),))):
             with patch.object(policy, "fresh_usage", return_value=usage) as probe:
-                self.assertIsNone(policy.limit_recovery("codex", "gpt-6.2-astra", "high"))
+                self.assertIsNone(policy.limit_recovery("codex", "gpt-6.3-astra", "high"))
                 probe.assert_called_once()
 
     def test_disabled_accounts_are_never_probed(self):
         with patch.object(policy, "fresh_usage", return_value=policy.Usage(((100, 5000),))) as probe, \
                 patch.object(policy.state, "runtime_account_enabled", return_value=False), \
                 patch.object(policy.time, "time", return_value=1000):
-            self.assertEqual(policy.limit_recovery("codex", "gpt-6.2-astra", "high"), ("codex", 5060))
+            self.assertEqual(policy.limit_recovery("codex", "gpt-6.3-astra", "high"), ("codex", 5060))
             probe.assert_called_once()

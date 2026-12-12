@@ -209,7 +209,7 @@ def desktop_smoke(page: Any) -> None:
         "#chat-nav-items [data-action='open-chat'][data-item-id='thread-1']"
     )
     expect(thread_nav.locator(".workspace-nav-meta")).to_have_text(
-        "Codex · gpt-6.2-astra · high"
+        "Codex · gpt-6.3-astra · high"
     )
     expect(website_nav.locator(".workspace-nav-error[aria-label='Agent error']")).to_have_count(1)
     expect(thread_nav.locator(".workspace-nav-error")).to_have_count(0)
@@ -489,7 +489,8 @@ def desktop_smoke(page: Any) -> None:
     frame.locator("#new-task-runtime").select_option("codex")
     expect(frame.locator("#new-task-model option")).to_have_count(3)
     expect(frame.locator("#new-task-model option[value='gpt-6.2-sol']")).to_have_count(1)
-    expect(frame.locator("#new-task-model option[value='gpt-6.2-astra']")).to_have_count(1)
+    expect(frame.locator("#new-task-model option[value='gpt-6.2-astra']")).to_have_count(0)
+    expect(frame.locator("#new-task-model option[value='gpt-6.3-astra']")).to_have_count(1)
     frame.locator("#new-task-model").select_option("gpt-6-luna")
     expect(frame.locator("#new-task-effort option")).to_have_text(["High", "Max"])
     expect(frame.locator("#new-task-effort option[value=ultra]")).to_have_count(0)

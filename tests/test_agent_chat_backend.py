@@ -50,17 +50,17 @@ class AgentChatBackendTests(unittest.TestCase):
                 "session_options": {
                     "codex": {
                         "gpt-6.2-sol": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
-                        "gpt-6.2-astra": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
+                        "gpt-6.3-astra": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
                         "gpt-6-luna": ["high", "max"],
                     },
                     "codex-2": {
                         "gpt-6.2-sol": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
-                        "gpt-6.2-astra": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
+                        "gpt-6.3-astra": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
                         "gpt-6-luna": ["high", "max"],
                     },
                     "codex-3": {
                         "gpt-6.2-sol": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
-                        "gpt-6.2-astra": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
+                        "gpt-6.3-astra": ["high", "max", "ultra", "high-fast", "high-ultrafast"],
                         "gpt-6-luna": ["high", "max"],
                     },
                     "claude_code": {
@@ -286,7 +286,7 @@ class AgentChatBackendTests(unittest.TestCase):
         }
         saved = {
             "agent_runtime": "codex",
-            "model": "gpt-6.2-astra",
+            "model": "gpt-6.3-astra",
             "effort": "max",
         }
         with (
@@ -838,7 +838,7 @@ class AgentChatBackendTests(unittest.TestCase):
         transaction.__enter__.return_value = cursor
         active_row = (
             "schedule-7", "Morning review", 7, "codex",
-            "gpt-6.2-astra", "high", "2026-07-18T09:00:00Z",
+            "gpt-6.3-astra", "high", "2026-07-18T09:00:00Z",
             "2026-07-17T09:00:00Z", None,
         )
         cursor.fetchall.return_value = [active_row]

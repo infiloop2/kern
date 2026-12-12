@@ -157,7 +157,7 @@ SMOKE_OAUTH_RUNTIMES = ("codex", "claude_code")
 SMOKE_MANAGED_PROVIDERS = {"openai": True, "claude": True, "bedrock": True}
 SMOKE_BEDROCK_REGION = "us-east-1"
 SMOKE_RUNTIME_MODELS = {
-    "codex": "gpt-6.2-astra",
+    "codex": "gpt-6.3-astra",
     "claude_code": "claude-opus-5-5",
     "grok": "grok-4.7",
     "hermes": "qwen.qwen3-coder-next",
