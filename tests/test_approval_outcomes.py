@@ -1,4 +1,4 @@
-"""Approval identity and one-shot ordinary thread messages."""
+"""Approval identity and delivery of outcome notices."""
 
 from http import HTTPStatus
 from pathlib import Path
@@ -8,7 +8,7 @@ import tempfile
 import subprocess
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import pg_harness
 from host import agent_messages as message_templates
@@ -40,7 +40,11 @@ def to_workspace(method, path, query, body):
 
 def to_admin(method, path, body):
     from host.runtime.admin_api.workspace_api import route_workspace_request
-    return route_workspace_request(method, path, {}, body)
+    try:
+        return route_workspace_request(method, path, {}, body)
+    except ApiError as exc:
+        # Match the status/message boundary of Workspace's host_api client.
+        raise agent_messages.WorkspaceError(exc.status, exc.message) from exc
 
 
 def record(status="executed"):
@@ -107,12 +111,38 @@ class ApprovalOutcomeTests(unittest.TestCase):
                 outcomes.notify(item)
                 send.assert_not_called()
 
+    def test_phase_conflict_retries_are_bounded(self):
+        from host.runtime.admin_api.errors import AGENT_FINISHING
+
+        conflict = ApiError(HTTPStatus.CONFLICT, AGENT_FINISHING)
+        with (
+            patch.object(outcomes.workspace_proxy, "send_message", side_effect=conflict) as send,
+            patch.object(outcomes, "sleep") as wait,
+            patch.object(outcomes.host_errors, "report_warning") as warning,
+        ):
+            outcomes.notify(record())
+            self.assertEqual(wait.call_args_list, [call(1), call(1)])
+            self.assertEqual(send.call_count, 3)
+            warning.assert_called_once_with("admin_api.approval_outcome", conflict, context={"thread_id": "thread-34"})
+
     def test_failed_delivery_preserves_approval_result_without_retry(self):
+        from host.runtime.admin_api.errors import AGENT_FINISHING
+
         result = {"approval": record()}
-        with patch.object(state, "load_cloudflare_hostname", return_value=None), patch.object(tools_client, "_tools_operator_request", return_value=result), patch.object(outcomes.workspace_proxy, "send_message", side_effect=ApiError(HTTPStatus.CONFLICT, "busy")) as send, patch.object(outcomes.host_errors, "report_warning") as warning:
-            self.assertIs(tools_client.decide_tool_approval("approval_1.token", "approve", "gmail"), result)
-            send.assert_called_once()
-            warning.assert_called_once()
+        for error in (ApiError(HTTPStatus.CONFLICT, "busy"), ApiError(HTTPStatus.BAD_GATEWAY, AGENT_FINISHING),
+                      TimeoutError("unknown delivery")):
+            with (
+                self.subTest(error=error),
+                patch.object(state, "load_cloudflare_hostname", return_value=None),
+                patch.object(tools_client, "_tools_operator_request", return_value=result),
+                patch.object(outcomes.workspace_proxy, "send_message", side_effect=error) as send,
+                patch.object(outcomes, "sleep") as wait,
+                patch.object(outcomes.host_errors, "report_warning") as warning,
+            ):
+                self.assertIs(tools_client.decide_tool_approval("approval_1.token", "approve", "gmail"), result)
+                send.assert_called_once()
+                wait.assert_not_called()
+                warning.assert_called_once()
 
     def test_rejected_decision_does_not_notify(self):
         with patch.object(state, "load_cloudflare_hostname", return_value=None), patch.object(tools_client, "_tools_operator_request", side_effect=ApiError(HTTPStatus.CONFLICT, "already decided")), patch.object(outcomes.workspace_proxy, "send_message") as send:
@@ -157,6 +187,31 @@ class ApprovalDestinationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(outcomes.workspace_proxy, "_proxy", side_effect=to_workspace))
         self.enterContext(patch.object(agent_messages, "call_admin_api", side_effect=to_admin))
+
+    def test_only_notice_is_retried_across_phase_conflicts(self):
+        from host.runtime.agent_runtime import orchestrator
+        from host.runtime.core import db
+
+        result = {"approval": record()}
+        conflicts = [orchestrator._retryable_phase_error(phase) for phase in (
+            orchestrator.ExecutionPhase.FINISHING, orchestrator.ExecutionPhase.STARTING,
+        )]
+        with (
+            patch.object(state, "load_cloudflare_hostname", return_value=None),
+            patch.object(tools_client, "_tools_operator_request", return_value=result) as decide,
+            patch.object(db, "transaction") as transaction,
+            patch.object(threads, "send_thread_message",
+                         side_effect=[*conflicts, {"status": "accepted"}]) as send,
+            patch.object(outcomes, "sleep") as wait,
+            patch.object(outcomes.host_errors, "report_warning") as warning,
+        ):
+            transaction.return_value.__enter__.return_value.fetchone.return_value = (False,)
+            self.assertIs(tools_client.decide_tool_approval("approval_1.token", "approve", "gmail"), result)
+            decide.assert_called_once()
+            self.assertEqual(wait.call_args_list, [call(1), call(1)])
+            self.assertEqual(send.call_args_list, [send.call_args] * 3)
+            self.assertEqual(transaction.call_count, 3)
+            warning.assert_not_called()
 
     def test_host_notifications_use_existing_destination_guards(self):
         from host.runtime.core import db
@@ -285,7 +340,14 @@ class GitHubApprovalDatabaseTests(unittest.TestCase):
         with state.mutation() as cur:
             cur.execute("INSERT INTO chat_threads (thread_id) VALUES ('thread-34')")
         with patch.object(outcomes.workspace_proxy, "_proxy", side_effect=to_workspace), patch.object(agent_messages, "call_admin_api", side_effect=to_admin), patch.object(pending, "_run_helper_json", return_value={"ok": True}), patch.object(orchestrator, "runtime_network_enabled", return_value=True), patch.object(orchestrator, "runtime_status", return_value="active"), patch.object(threads, "_recalled_memory_pages", return_value=([], "")), patch.object(message_templates, "memory_context_message", return_value="Identity"), patch.object(orchestrator, "launch_turn", side_effect=attach_recording_steer_server) as launch:
-            result = service.resolve_pending_push("abc123", "approve")
+            # The old run has committed completion but is still closing.
+            key = orchestrator._live_key("codex", "thread-34")
+            closing = orchestrator._Turn("codex", "thread-34", "gpt-6.3-astra", "high", 0, 0,
+                                         phase=orchestrator.ExecutionPhase.FINISHING)
+            orchestrator._LIVE[key] = closing
+            with patch.object(outcomes, "sleep", side_effect=lambda _: orchestrator._LIVE.pop(key)) as wait:
+                result = service.resolve_pending_push("abc123", "approve")
+            wait.assert_called_once()
             self.assertEqual(result["pending_push"]["origin_thread_id"], "thread-34")
             launch.assert_called_once()
             turn, message, _ = launch.call_args.args

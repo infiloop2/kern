@@ -16,6 +16,12 @@ from __future__ import annotations
 from http import HTTPStatus
 
 
+# Workspace forwards only status and message. Reserve these 409 messages
+# for phase conflicts where the input was definitively not accepted.
+AGENT_STARTING = "the agent is starting; retry shortly"
+AGENT_FINISHING = "the agent is finishing; retry shortly"
+
+
 class ApiError(Exception):
     def __init__(self, status: HTTPStatus, message: str) -> None:
         super().__init__(message)

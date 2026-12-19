@@ -54,6 +54,13 @@ supply their specific metadata. Admin rejects incoming Kern messages without
 it. Operator input receives an explicit `operator` marker on `thread.message`;
 pasting a Kern preamble does not change its classification.
 
+For tool and Git push outcomes, Admin retries the notice through Workspace
+only when a starting or finishing turn explicitly rejects the input before
+acceptance. Admin waits one second before each of at most two retries and
+rechecks destination eligibility each time.
+Exhaustion, ambiguous delivery and other failures produce a warning and
+leave the completed decision intact.
+
 The migration converts existing structured context rows to specific notice
 kinds and extends message indexes to cover delivered notices. Older user-channel
 messages without origin metadata remain as recorded, including in searches that

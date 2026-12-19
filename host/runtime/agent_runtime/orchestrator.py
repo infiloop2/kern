@@ -84,7 +84,7 @@ from host.runtime.agent_runtime import (
     script_runner,
     turn_retries,
 )
-from host.runtime.admin_api.errors import ApiError
+from host.runtime.admin_api.errors import AGENT_FINISHING, AGENT_STARTING, ApiError
 from host.runtime.agent_runtime import provider_account_trust
 from host.runtime.agent_runtime.provider_account_trust import (
     CLAUDE_IDENTITY_ATTESTATION,
@@ -715,15 +715,8 @@ def live_provider_session_ids(runtime: str) -> set[str]:
 
 
 def _retryable_phase_error(phase: ExecutionPhase) -> ApiError:
-    if phase == ExecutionPhase.STARTING:
-        return ApiError(
-            HTTPStatus.CONFLICT,
-            "the agent is starting; retry shortly",
-        )
-    return ApiError(
-        HTTPStatus.CONFLICT,
-        "the agent is finishing; retry shortly",
-    )
+    message = AGENT_STARTING if phase == ExecutionPhase.STARTING else AGENT_FINISHING
+    return ApiError(HTTPStatus.CONFLICT, message)
 
 
 def admit_turn(

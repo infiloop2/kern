@@ -272,7 +272,9 @@ def _configured_state(bundle: JSONObject) -> JSONObject:
                 row[key] = amount
         for key in ("frequency_cap", "duration_in_days"):
             row.setdefault(key, None)
-    for key in (*s.BUDGETS, "bid_amount_local_micro", "standard_delivery", "audience_expansion"):
+    for key in (*s.BUDGETS, "standard_delivery"):
+        campaign.setdefault(key, None)
+    for key in ("bid_amount_local_micro", "audience_expansion"):
         group.setdefault(key, None)
     for key in ("start_time", "end_time"):
         instant = _returned_time(group.get(key))
@@ -388,22 +390,20 @@ def _delivery(plan: JSONObject) -> JSONObject:
     goal, pay_by, billing = OBJECTIVES[str(plan["objective"])]
     return {"objective": plan["objective"], "goal": goal, "expected_pay_by": pay_by,
             "cost_basis": billing, "bid_strategy": "AUTO", "standard_delivery": True,
-            "budget_scope": "CAMPAIGN", "pacing_scope": "CAMPAIGN",
+            "budget_scope": "LINE_ITEM", "pacing_scope": "LINE_ITEM",
             "placements": ["TWITTER_TIMELINE"], "audience_expansion": plan.get("audience_expansion"),
             "expansion_description": str(plan.get("audience_expansion", "No expansion")), "geographic_scope": _geography(plan),
             "provider_review": "Configure ACTIVE once. If X review is PENDING, delivery is blocked until X accepts the post, then may start within the approved flight without another Kern write or approval. Rejected or unknown review states stop this launch."}
 
 
 def _campaign_params(plan: JSONObject) -> dict[str, str]:
-    # Live X creates CAMPAIGN budget optimization when these campaign caps are
-    # supplied. Do not submit the redundant mode setter or duplicate budgets
-    # on the child. Verify CAMPAIGN, caps and pacing before creating the child.
-    return {**{key: str(plan[key]) for key in s.BUDGETS}, "name": str(plan["name"]),
-            "funding_instrument_id": str(plan["funding_instrument_id"]), "standard_delivery": "true", "entity_status": "PAUSED"}
+    return {"name": str(plan["name"]), "funding_instrument_id": str(plan["funding_instrument_id"]),
+            "budget_optimization": "LINE_ITEM", "entity_status": "PAUSED"}
 
 
 def _group_params(plan: JSONObject, campaign_id: str) -> dict[str, str]:
     result = {"campaign_id": campaign_id, "name": str(plan["name"]),
+        **{key: str(plan[key]) for key in s.BUDGETS}, "standard_delivery": "true",
         "objective": str(plan["objective"]), "product_type": "PROMOTED_TWEETS", "placements": "TWITTER_TIMELINE",
         "bid_strategy": "AUTO", "goal": OBJECTIVES[str(plan["objective"])][0], "entity_status": "PAUSED",
         "start_time": str(plan["start_time"]), "end_time": str(plan["end_time"])}
@@ -436,10 +436,10 @@ def _confirm_settings(row: JSONObject, params: dict[str, str]) -> None:
 
 
 def _confirm_campaign(campaign: JSONObject, plan: JSONObject, currency: JSONValue, *, status: str = "PAUSED") -> None:
-    _confirm_settings(campaign, {**_campaign_params(plan), "budget_optimization": "CAMPAIGN", "entity_status": status})
+    _confirm_settings(campaign, {**_campaign_params(plan), "entity_status": status})
     if campaign.get("currency") != currency or campaign.get("deleted") is not False:
         raise RuntimeError("X Ads did not confirm the campaign's funding currency or live state.")
-    for key in ("frequency_cap", "duration_in_days"):
+    for key in (*s.BUDGETS, "standard_delivery", "frequency_cap", "duration_in_days"):
         if campaign.get(key) is not None:
             raise RuntimeError(f"X Ads returned an unapproved campaign {key} setting.")
 
@@ -454,7 +454,7 @@ def _confirm_group(group: JSONObject, plan: JSONObject, campaign_id: str, curren
         "audience_expansion": group.get("audience_expansion") == plan.get("audience_expansion"),
         "automatic_tweet_promotion": group.get("automatic_tweet_promotion") is None or group.get("automatic_tweet_promotion") is False,
         "creative_source": group.get("creative_source") in (None, "MANUAL"),
-        **{key: group.get(key) is None for key in (*s.BUDGETS, "bid_amount_local_micro", "standard_delivery", "frequency_cap", "duration_in_days")},
+        **{key: group.get(key) is None for key in ("bid_amount_local_micro", "frequency_cap", "duration_in_days")},
     }
     mismatches = [key for key, matches in checks.items() if not matches]
     if mismatches:
@@ -684,7 +684,7 @@ class XAdsTool:
             references, funding = _references(client, plan)
             billing = OBJECTIVES[str(plan["objective"])][2]
             summary = (f"Launch NEW X Ads {plan['objective']} with AUTO bids. {_geography(plan)}. "
-                f"Account {plan['account_id']}; {funding['currency']} campaign daily {_units(plan[s.BUDGETS[0]])}, total {_units(plan[s.BUDGETS[1]])}. "
+                f"Account {plan['account_id']}; {funding['currency']} ad group daily {_units(plan[s.BUDGETS[0]])}, total {_units(plan[s.BUDGETS[1]])}. "
                 f"{plan['start_time']} to {plan['end_time']}. Post {plan['post_id']}; expansion {plan.get('audience_expansion', 'none')}. "
                 f"Can spend now/at start or after X approves pending review, without another Kern approval; billed by {billing}. View exact request.")
             return _approval(api, client, action, summary, {"plan": plan, "plan_sha256": _digest(plan),
@@ -765,7 +765,7 @@ class XAdsTool:
                     diagnostic_context = _difference_context(_configured_state(created), _configured_state(_launch_state(final_bundle, initial_review)), "creation_to_active_parent_response")
                     raise RuntimeError("X Ads returned changed configured state after parent activation. Delivery may be active; inspect Host diagnostics and X Ads.")
                 review_message = "Last observed X review PENDING: delivery is blocked until X accepts, then may start within the approved flight without another Kern write or approval." if final_review == "PENDING" else "Last observed X review ACCEPTED: delivery can spend now or at its approved start."
-                return ApprovalExecuted(f"Created new X Ads campaign {campaign_id}, ad group {group_id}, and post association {cast(JSONObject, cast(list[JSONValue], created['promoted_posts'])[0])['id']}; configured campaign and ad group ACTIVE. Objective {plan['objective']}, AUTO bidding; {funding['currency']} daily {_units(plan[s.BUDGETS[0]])}, total {_units(plan[s.BUDGETS[1]])}. {review_message} Configured ACTIVE is not proof of delivery; inspect X Ads/performance.")
+                return ApprovalExecuted(f"Created new X Ads campaign {campaign_id}, ad group {group_id}, and post association {cast(JSONObject, cast(list[JSONValue], created['promoted_posts'])[0])['id']}; configured campaign and ad group ACTIVE. Objective {plan['objective']}, AUTO bidding; {funding['currency']} ad group daily {_units(plan[s.BUDGETS[0]])}, total {_units(plan[s.BUDGETS[1]])}. {review_message} Configured ACTIVE is not proof of delivery; inspect X Ads/performance.")
             account_id, campaign_id = _id(payload.get("account_id"), "account"), _id(payload.get("campaign_id"), "campaign")
             if payload.get("operation") != "PAUSE_PARENT_DELIVERY_RETAIN_REPORTING":
                 raise ValueError("The stored X Ads end approval is incomplete. Request a new approval.")
