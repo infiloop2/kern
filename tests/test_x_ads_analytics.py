@@ -452,3 +452,62 @@ class AudienceTransportTest(unittest.TestCase):
                     self.assertIn("expiry", result.error)
                 elif status == 200:
                     self.assertIn("compressed size limit", result.error)
+
+    def test_alternate_directories_through_discovery_and_file_transport(self):
+        # Synthetic paths exercise the permitted grammar. We never log the
+        # provider's actual directory names.
+        for folder, filename in (
+            ("ads/analytics/2026", f"stats_job_{JOB_ID}.json.gz"),
+            ("advertiser-api/async-analytics", f"stats-job-{JOB_ID}.json.gz"),
+            ("analytics", f"{JOB_ID}.json.gz"),
+            ("reports/" + "a/" * 6 + "b" * 128, f"stats_job_{JOB_ID}_v2.json.gz"),
+        ):
+            with self.subTest(folder=folder):
+                self.location = f"https://ton.twimg.com/{folder}/{filename}?Signature=private%2Fabc%3D"
+                self.files.clear()
+                result = x_ads.BUNDLED_TOOL.execute("find_audience_reports", FILTERS, self.api)
+                assert_matches_output_schema(self, MANIFEST, "find_audience_reports", result)
+                self.assertIsNone(result.result["reports"][0]["location_issue"])
+                self.assertFalse(self.files)
+                page = x_ads.BUNDLED_TOOL.execute("get_audience_report", READ, self.api)
+                assert_matches_output_schema(self, MANIFEST, "get_audience_report", page)
+                self.assertEqual(page.result["next_offset"], 20)
+                self.assertNotIn("private", str(page))
+                self.assertEqual(self.files, [self.location])
+        self.diagnostics.assert_not_called()
+
+    def test_discovery_and_retrieval_report_all_path_failures_before_download(self):
+        self.location = "https://ton.twimg.com/private/42.json.gz?Signature=private&signature=private"
+        discovery = x_ads.BUNDLED_TOOL.execute("find_audience_reports", FILTERS, self.api)
+        assert_matches_output_schema(self, MANIFEST, "find_audience_reports", discovery)
+        issue = discovery.result["reports"][0]["location_issue"]
+        self.assertIn("directory", issue)
+        self.assertIn("job id mismatch", issue)
+        self.assertIn("duplicate query field", issue)
+        result = x_ads.BUNDLED_TOOL.execute("get_audience_report", READ, self.api)
+        self.assertIsInstance(result, ActionFailed)
+        self.assertIn(issue, result.error)
+        self.assertNotIn("private", str((discovery, result, self.diagnostics.call_args_list)))
+        self.assertFalse(self.files)
+
+    def test_untrusted_path_components_never_reach_cdn(self):
+        for path in ("", "ads-otherdomain.invalid/", "private/ads/", "adsabc/", "ads//", "ads/./",
+                     "ads/../", "ads/%2e%2e/", "ads/x%2fy/", "ads/x%5cy/", "ads/;param/",
+                     "analytics/" + "x/" * 8, "stats/" + "x" * 129 + "/", "reports/-x/"):
+            with self.subTest(path=path):
+                self.location = f"https://ton.twimg.com/{path}stats_job_{JOB_ID}.json.gz"
+                result = x_ads.BUNDLED_TOOL.execute("get_audience_report", READ, self.api)
+                self.assertIsInstance(result, ActionFailed)
+        self.assertFalse(self.files)
+
+    def test_alternate_path_still_checks_downloaded_advertiser_and_campaign(self):
+        self.location = f"https://ton.twimg.com/ads/stats/{JOB_ID}.json.gz"
+        for change in ({"account_id": "other"}, {"entity_ids": ["other"]}, {"country": "other"},
+                       {"segmentation_type": "GENDER"}, {"placement": "TREND"}, {"end_time": FILTERS["start_time"]}):
+            report = copy.deepcopy(self.payload)
+            report["request"]["params"].update(change)
+            self.body = gzip.compress(json.dumps(report).encode())
+            result = x_ads.BUNDLED_TOOL.execute("get_audience_report", READ, self.api)
+            self.assertIsInstance(result, ActionFailed)
+            self.assertNotIn("other", result.error)
+        self.assertEqual(len(self.files), 6)

@@ -177,10 +177,57 @@ def _job_identity(job: JSONObject, account_id: str, expected: JSONValue = None) 
 
 
 _REPORT_ORIGIN = "https://ton.twimg.com/"
-_REPORT_FOLDER = "advertiser-api-async-analytics/"
+# The API example uses advertiser-api-async-analytics. Live report jobs
+# need not use that literal directory. Restrict the namespace and each
+# component independently, without resolving redirects or decoding a path.
+_REPORT_ROOTS = {"ads", "advertiser", "advertisers", "analytics", "stats", "reports", "reporting"}
+_REPORT_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 # Match raw ASCII without decoding or rebuilding a signed query. Values may
 # contain base64 padding or percent escapes. Never accept paths in a key.
 _QUERY_PAIR = re.compile(r"([A-Za-z0-9_.~-]{1,64})=(?:[A-Za-z0-9._~+/=-]|%[0-9a-fA-F]{2})+")
+
+
+def _directory_issue(folders: list[str]) -> str | None:
+    if not folders:
+        return "missing report directory"
+    if len(folders) > 8:
+        return "too many nested directories"
+    if any(not _REPORT_COMPONENT.fullmatch(folder) for folder in folders):
+        return "invalid nested or encoded path"
+    # Require a complete leading namespace token, never a substring of
+    # an unrelated directory. Only allow literal ASCII path components.
+    root = re.split("[-_]", folders[0], maxsplit=1)[0]
+    if root not in _REPORT_ROOTS:
+        return "unexpected report directory"
+    return None
+
+
+def _filename_issue(job_id: str, filename: str) -> str | None:
+    if "%" in filename:
+        return "encoded path"
+    if not filename.endswith(".json.gz"):
+        return "unexpected file extension"
+    # Match a whole decimal identifier, never an ID substring or a query
+    # parameter. X can repeat the stats_job label or use the job ID alone.
+    match = re.fullmatch(r"(?:stats[_-]job[_-])?([1-9][0-9]{0,24})(?:[._-][A-Za-z0-9_-]{1,128})?\.json\.gz", filename)
+    if not match:
+        return "unexpected filename structure"
+    if match[1] != job_id:
+        return "filename job id mismatch"
+    return None
+
+
+def _query_issue(query: str) -> str | None:
+    pairs = query.split("&")
+    if len(pairs) > 24:
+        return "too many query fields"
+    seen: set[str] = set()
+    for pair in pairs:
+        field = _QUERY_PAIR.fullmatch(pair)
+        if not field or field[1].lower() in seen:
+            return "malformed or duplicate query field"
+        seen.add(field[1].lower())
+    return None
 
 
 def _location_issue(job_id: str, url: JSONValue) -> str | None:
@@ -198,31 +245,12 @@ def _location_issue(job_id: str, url: JSONValue) -> str | None:
     if not url.startswith(_REPORT_ORIGIN):
         return "unapproved CDN authority"
     path, delimiter, query = url[len(_REPORT_ORIGIN):].partition("?")
-    if not path.startswith(_REPORT_FOLDER):
-        return "unexpected report directory"
-    filename = path[len(_REPORT_FOLDER):]
-    if "/" in filename or "%" in filename:
-        return "nested or encoded path"
-    if not filename.endswith(".json.gz"):
-        return "unexpected file extension"
-    # The job id is already verified against the authenticated API response.
-    # Keep it a complete decimal token, even for a versioned filename.
-    match = re.fullmatch(r"stats_job_([1-9][0-9]{0,24})(?:[._-][A-Za-z0-9_-]{1,128})?\.json\.gz", filename)
-    if not match:
-        return "unexpected filename structure"
-    if match[1] != job_id:
-        return "filename job id mismatch"
-    if delimiter:
-        pairs = query.split("&")
-        if len(pairs) > 24:
-            return "too many query fields"
-        seen: set[str] = set()
-        for pair in pairs:
-            field = _QUERY_PAIR.fullmatch(pair)
-            if not field or field[1].lower() in seen:
-                return "malformed or duplicate query field"
-            seen.add(field[1].lower())
-    return None
+    *folders, filename = path.split("/")
+    # Report independent failures together, using only fixed labels. Do
+    # not expose any part of a possibly signed provider URL.
+    issues = (_directory_issue(folders), _filename_issue(job_id, filename),
+              _query_issue(query) if delimiter else None)
+    return ", ".join(issue for issue in issues if issue) or None
 
 
 def _download(job_id: str, url: JSONValue) -> JSONObject:
