@@ -1569,12 +1569,12 @@ def route(method: str, path: str, query: dict[str, list[str]], body: Any) -> dic
     if method == "GET" and path == "/v1/tools":
         return list_tools()
     if method == "GET" and path == "/v1/tools/usage":
-        return {"month_to_date": "1.20515",
+        return {"month_to_date": "1.20664",
                 "tools": [{"tool_id": name, "display_name": label, "enabled": True,
                            "month_to_date": amount}
                           for name, label, amount in [
                               ("runway", "Runway", "1.2"),
-                              ("twitterapi_io", "TwitterAPI.io", "0.00015"),
+                              ("google_search", "Google Search (Serper)", "0.001"),
                               ("reddit_scrapecreators", "Reddit ScrapeCreators Search", "0.00564")]]}
     tool_config_match = TOOL_CONFIG_RE.fullmatch(path)
     if method == "PUT" and tool_config_match:

@@ -1343,7 +1343,6 @@ button.home-card:focus-visible { outline: 2px solid var(--accent); outline-offse
 .integration-logo-word-runway { font-family: Georgia, serif; font-size: 1.8rem; font-weight: 500; }
 .integration-logo-tool-twitter, .integration-logo-tool-x_ads { background: #050505; }
 .integration-logo-tool-web_fetch { background: #0f766e; }
-.integration-logo-tool-twitterapi_io { background: #253342; }
 .integration-logo-tool-whatsapp { background: #25d366; color: #fff; }
 .integration-logo-tool-zoho_mail { background: #fff; color: #1665d8; }
 .integration-logo-word-zoho { font-family: Arial, sans-serif; font-size: 0.82rem; letter-spacing: -0.06em; }

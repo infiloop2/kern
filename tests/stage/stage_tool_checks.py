@@ -375,7 +375,6 @@ class StageToolChecks:
             "reddit": self._check_reddit_live,
             "reddit_scrapecreators": self._check_reddit_scrapecreators_live,
             "twitter": self._check_twitter_live,
-            "twitterapi_io": self._check_twitterapi_io_live,
             "x_ads": self._check_x_ads_live,
             "tradingview": self._check_tradingview_live,
             "upwork": self._check_upwork_live,
@@ -1045,17 +1044,6 @@ class StageToolChecks:
         self._successful_tool_call("x_ads_list_funding_sources", {"account_id": account_id, "count": 1})
         self._successful_tool_call("x_ads_list_promotable_users", {"account_id": account_id, "count": 1})
         return "one advertiser's identity, permissions, funding and promotable users read; no advertising writes"
-
-    def _check_twitterapi_io_live(self) -> str:
-        result = self._successful_tool_call(
-            "twitterapi_io_search_tweets",
-            {"query": "Kern", "query_type": "Latest"},
-        )
-        posts = result.get("posts")
-        count = len(posts) if isinstance(posts, list) else 0
-        if count > 20:
-            raise AssertionError(f"TwitterAPI.io returned more than 20 posts: {count}")
-        return f"one guarded single-page public-post search returned {count} post(s)"
 
     def _check_reddit_scrapecreators_live(self) -> str:
         # Five bounded reads; derive the detail id from this run rather than a

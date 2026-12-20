@@ -292,6 +292,7 @@ class ToolRegistryTests(unittest.TestCase):
         )
 
         self.assertNotIn("linkedin_discovery", tools_host.BUNDLED_TOOLS)
+        self.assertNotIn("twitterapi_io", tools_host.BUNDLED_TOOLS)
 
     def test_bundled_action_inputs_are_self_describing(self) -> None:
         for tool_id, tool in tools_host.BUNDLED_TOOLS.items():

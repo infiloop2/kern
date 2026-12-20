@@ -248,8 +248,6 @@ GUARDED_FIELDS = {
     ("web_fetch", "fetch_page_file", "url"),
     ("web_fetch", "download_media", "url"),
     ("web_fetch", "head_url", "url"),
-    ("twitterapi_io", "search_tweets", "query"),
-    ("twitterapi_io", "search_tweets", "exclude_usernames"),
     ("zoho_mail", "search_messages", "search_key"),
     ("zoho_mail", "create_folder", "name"),
 }
@@ -850,13 +848,6 @@ EXEMPT_FIELDS = {
     ("whatsapp", "send_message", "recipient"): TYPED,
     ("whatsapp", "send_message", "text"): APPROVAL_GATED,
     ("whatsapp", "send_message", "media_asset_id"): "Opaque WhatsApp-scoped local asset lookup with ownership/expiry checks; only the approved, hash-verified media bytes reach WhatsApp.",
-    ("twitterapi_io", "search_tweets", "query_type"): TYPED,
-    ("twitterapi_io", "search_tweets", "max_results"): TYPED,
-    ("twitterapi_io", "search_tweets", "lookback_hours"): TYPED,
-    ("twitterapi_io", "search_tweets", "since_time"): TYPED,
-    ("twitterapi_io", "search_tweets", "until_time"): TYPED,
-    ("twitterapi_io", "search_tweets", "exclude_replies"): TYPED,
-    ("twitterapi_io", "search_tweets", "exclude_retweets"): TYPED,
     ("zoho_mail", "search_messages", "start"): TYPED,
     ("zoho_mail", "search_messages", "limit"): TYPED,
     ("zoho_mail", "list_messages", "folder_id"): TYPED,
@@ -1294,15 +1285,6 @@ class BehavioralDenialTest(unittest.TestCase):
 
         with self.assertRaises(ParamGuardDenied):
             twitter._search_tweets("token", {"query": "call +1 415 555 2671"}, FakeHostAPI())
-
-    def test_twitterapi_io_search_query_denied(self) -> None:
-        from host.tools import twitterapi_io
-
-        with self.assertRaises(ParamGuardDenied):
-            twitterapi_io._search_parameters(
-                {"query": "call +1 415 555 2671"},
-                FakeHostAPI(),
-            )
 
     def test_reddit_search_query_denied(self) -> None:
         from host.tools import reddit

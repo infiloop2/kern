@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import cast
 
 from host.tools.json_types import JSONObject, JSONValue
-from host.tools.shared.web import WebRequestError, request_bytes
+from host.tools.shared.web import RESPONSE_TOO_LARGE_MESSAGE, WebRequestError, request_bytes
 from host.tools.x_ads import shapes as s
 from host.tools.x_ads.api import Client, object_data, page_data
 from host.tools.x_ads.manifest import METRICS, RATIOS, SPEND
@@ -176,27 +176,92 @@ def _job_identity(job: JSONObject, account_id: str, expected: JSONValue = None) 
     return ids[0], status
 
 
+_REPORT_ORIGIN = "https://ton.twimg.com/"
+_REPORT_FOLDER = "advertiser-api-async-analytics/"
+# Match raw ASCII without decoding or rebuilding a signed query. Values may
+# contain base64 padding or percent escapes. Never accept paths in a key.
+_QUERY_PAIR = re.compile(r"([A-Za-z0-9_.~-]{1,64})=(?:[A-Za-z0-9._~+/=-]|%[0-9a-fA-F]{2})+")
+
+
+def _location_issue(job_id: str, url: JSONValue) -> str | None:
+    """Check the provider URL before egress. Only fixed labels may leave here."""
+    if url is None or url == "":
+        return "missing URL"
+    if not isinstance(url, str):
+        return "URL type"
+    if len(url) > 8192 or not url.isascii() or not url.isprintable() or " " in url:
+        return "URL length or characters"
+    if "#" in url or "\\" in url:
+        return "fragment or backslash"
+    if not url.startswith("https://"):
+        return "HTTPS required"
+    if not url.startswith(_REPORT_ORIGIN):
+        return "unapproved CDN authority"
+    path, delimiter, query = url[len(_REPORT_ORIGIN):].partition("?")
+    if not path.startswith(_REPORT_FOLDER):
+        return "unexpected report directory"
+    filename = path[len(_REPORT_FOLDER):]
+    if "/" in filename or "%" in filename:
+        return "nested or encoded path"
+    if not filename.endswith(".json.gz"):
+        return "unexpected file extension"
+    # The job id is already verified against the authenticated API response.
+    # Keep it a complete decimal token, even for a versioned filename.
+    match = re.fullmatch(r"stats_job_([1-9][0-9]{0,24})(?:[._-][A-Za-z0-9_-]{1,128})?\.json\.gz", filename)
+    if not match:
+        return "unexpected filename structure"
+    if match[1] != job_id:
+        return "filename job id mismatch"
+    if delimiter:
+        pairs = query.split("&")
+        if len(pairs) > 24:
+            return "too many query fields"
+        seen: set[str] = set()
+        for pair in pairs:
+            field = _QUERY_PAIR.fullmatch(pair)
+            if not field or field[1].lower() in seen:
+                return "malformed or duplicate query field"
+            seen.add(field[1].lower())
+    return None
+
+
 def _download(job_id: str, url: JSONValue) -> JSONObject:
-    # Construct the only permitted file path locally. No redirects, arbitrary
-    # URLs, query parameters, credentials, or OAuth headers on the CDN request.
-    expected = f"https://ton.twimg.com/advertiser-api-async-analytics/stats_job_{job_id}.json.gz"
-    if url != expected:
-        raise RuntimeError("X Ads returned an unexpected report location.")
+    issue = _location_issue(job_id, url)
+    if issue:
+        raise RuntimeError(f"X Ads rejected the report location before download ({issue}).")
+    # Only a signed API response can supply this location. Use the shared
+    # redirect-free transport with no API credentials, headers or cookies.
     try:
-        body = request_bytes("GET", expected, max_bytes=2 * 1024 * 1024, failure_message="X Ads report download failed.")
-        limit = 8 * 1024 * 1024
+        body = request_bytes("GET", cast(str, url), max_bytes=2 * 1024 * 1024, failure_message="X Ads report download failed.")
+    except WebRequestError as exc:
+        # Do not chain an HTTP exception that might contain a signed URL.
+        status = exc.status
+        oversized = str(exc) == RESPONSE_TOO_LARGE_MESSAGE
+    else:
+        return _decode_report(body)
+    message = "X Ads report download failed."
+    if oversized:
+        message = "X Ads report exceeds the compressed size limit."
+    elif status in (403, 404, 410):
+        message = "X Ads report file unavailable. Check job status and expiry with find_audience_reports."
+    elif 300 <= status < 400:
+        message = "X Ads report redirect refused."
+    raise WebRequestError(message, status=status, operation="GET X Ads analytics file")
+
+
+def _decode_report(body: bytes) -> JSONObject:
+    limit = 8 * 1024 * 1024
+    try:
         with gzip.GzipFile(fileobj=io.BytesIO(body)) as stream:
             content = stream.read(limit + 1)
-        if len(content) > limit:
-            raise ValueError("Expanded report too large.")
+    except (OSError, EOFError, zlib.error):
+        raise RuntimeError("X Ads report is not a complete gzip archive.") from None
+    if len(content) > limit:
+        raise RuntimeError("X Ads report exceeds the expanded size limit.")
+    try:
         report = json.loads(content)
-    except WebRequestError as exc:
-        # CDN failures can echo download links. Retain status only.
-        exc.body = b""
-        exc.operation = "GET X Ads analytics file"
-        raise RuntimeError("X Ads report download failed.") from exc
-    except (RuntimeError, OSError, EOFError, zlib.error, ValueError, RecursionError):
-        raise RuntimeError("X Ads could not download or decode the bounded report.") from None
+    except (ValueError, RecursionError):
+        raise RuntimeError("X Ads report contains invalid JSON.") from None
     if not isinstance(report, dict) or report.get("errors") or report.get("operation_errors"):
         raise RuntimeError("X Ads returned an invalid report.")
     return report
@@ -263,7 +328,8 @@ def find_reports(client: Client, account_id: str, values: JSONObject, page: dict
             continue
         job_id, status = _job_identity(job, account_id)
         matches.append({"job_id": job_id, "status": status, "created_at": s.returned_time(job.get("created_at")),
-                        "expires_at": s.returned_time(job.get("expires_at"))})
+                        "expires_at": s.returned_time(job.get("expires_at")),
+                        "location_issue": _location_issue(job_id, job.get("url")) if status == "SUCCESS" else None})
     return {"reports": matches, "next_cursor": cursor}
 
 

@@ -27,7 +27,7 @@ API_TOOLS = frozenset({
     "indexnow", "instagram", "instagram_ads", "instagram_discovery", "linkedin",
     "openai_images", "openrouter", "pagespeed_insights", "polymarket", "prolific",
     "reddit", "reddit_scrapecreators", "runway", "sec_edgar", "seo_metrics_api", "twitter",
-    "twitterapi_io", "upwork", "vercel_analytics", "web_fetch", "whatsapp",
+    "upwork", "vercel_analytics", "web_fetch", "whatsapp",
     "x_ads", "zoho_mail",
 })
 WORKSPACE_SMOKES = frozenset({

@@ -129,6 +129,40 @@ class MigrateRunnerTests(unittest.TestCase):
             cur.execute("SELECT count(*) FROM provider_accounts")
             self.assertEqual(cur.fetchone()[0], 4)
 
+    def test_deprecate_twitterapi_io_preserves_history(self) -> None:
+        migrate.up(target=105, quiet=True)
+        with db.transaction() as cur:
+            cur.execute("INSERT INTO enabled_tools (tool_id) VALUES ('twitterapi_io'), ('twitter')")
+            cur.execute("INSERT INTO tool_config (tool_id, key, value) VALUES"
+                        " ('twitterapi_io', 'TWITTERAPI_IO_API_KEY', 'retired-key'),"
+                        " ('twitter', 'X_OAUTH_CLIENT_ID', 'other-key')")
+            cur.execute("INSERT INTO tool_action_runs (tool_id, action_id, day, runs)"
+                        " VALUES ('twitterapi_io', 'search_tweets', CURRENT_DATE, 1)")
+            cur.execute("INSERT INTO tool_events (created_at, tool_id, action_id, outcome)"
+                        " VALUES ('now', 'twitterapi_io', 'search_tweets', 'executed')")
+            cur.execute("INSERT INTO tool_costs (tool_id, charge_id, execution_id, action_id, amount_nano_usd)"
+                        " VALUES ('twitterapi_io', 'old-charge', 'old-run', 'search_tweets', 1000000)")
+            cur.execute("INSERT INTO tool_cost_daily (day, tool_id, action_id, amount_nano_usd, charges)"
+                        " VALUES (CURRENT_DATE, 'twitterapi_io', 'search_tweets', 1000000, 1)")
+        self.assertEqual(migrate.up(target=106, quiet=True), [106])
+        with db.transaction() as cur:
+            cur.execute("SELECT tool_id FROM enabled_tools ORDER BY tool_id")
+            self.assertEqual(cur.fetchall(), [('twitter',)])
+            cur.execute("SELECT tool_id, key, value FROM tool_config ORDER BY tool_id")
+            self.assertEqual(cur.fetchall(), [
+                ('twitter', 'X_OAUTH_CLIENT_ID', 'other-key'),
+                ('twitterapi_io', 'TWITTERAPI_IO_API_KEY', 'retired-key'),
+            ])
+            cur.execute("SELECT tool_id, action_id, outcome FROM tool_events")
+            self.assertEqual(cur.fetchall(), [('twitterapi_io', 'search_tweets', 'executed')])
+            cur.execute("SELECT tool_id, amount_nano_usd FROM tool_costs")
+            self.assertEqual(cur.fetchall(), [('twitterapi_io', 1000000)])
+            cur.execute("SELECT tool_id, amount_nano_usd::bigint, charges FROM tool_cost_daily")
+            self.assertEqual(cur.fetchall(), [('twitterapi_io', 1000000, 1)])
+            cur.execute("SELECT runs FROM tool_action_runs WHERE tool_id = 'twitterapi_io'")
+            self.assertEqual(cur.fetchall(), [(1,)])
+        self.assertEqual(migrate.up(target=106, quiet=True), [])
+
     def test_google_search_replacement_drops_only_retired_config_and_enablement(self) -> None:
         migrate.up(target=86, quiet=True)
         with db.transaction() as cur:
