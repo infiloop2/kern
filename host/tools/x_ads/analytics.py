@@ -40,14 +40,19 @@ def _metric_value(raw: JSONObject, key: str, placement: str) -> JSONValue:
 
 def performance(client: Client, account_id: str, values: JSONObject, currency: str) -> JSONObject:
     campaign_id = str(values["campaign_id"])
+    entity, entity_id = "CAMPAIGN", campaign_id
+    if "line_item_id" in values:
+        entity, entity_id = "LINE_ITEM", str(values["line_item_id"])
+    if "promoted_post_id" in values:
+        entity, entity_id = "PROMOTED_TWEET", str(values["promoted_post_id"])
     placement_metrics: list[JSONObject] = []
     for placement in ("ALL_ON_TWITTER", "SPOTLIGHT", "TREND"):
         rows, cursor = page_data(client.request("GET", f"/stats/accounts/{account_id}", {
-            "entity": "CAMPAIGN", "entity_ids": campaign_id, "start_time": str(values["start_time"]), "end_time": str(values["end_time"]),
+            "entity": entity, "entity_ids": entity_id, "start_time": str(values["start_time"]), "end_time": str(values["end_time"]),
             "granularity": "TOTAL", "placement": placement, "metric_groups": GROUPS,
         }), limit=1)
-        if cursor or len(rows) > 1 or (rows and rows[0].get("id") != campaign_id):
-            raise RuntimeError("X Ads returned metrics for a different campaign.")
+        if cursor or len(rows) > 1 or (rows and rows[0].get("id") != entity_id):
+            raise RuntimeError("X Ads returned metrics for a different entity.")
         raw: JSONObject = {}
         if rows:
             segments = rows[0].get("id_data")
@@ -58,7 +63,8 @@ def performance(client: Client, account_id: str, values: JSONObject, currency: s
                 raise RuntimeError("X Ads did not return a metrics object.")
             raw = candidate
         metrics = _metrics(raw, placement)
-        placement_metrics.append({"placement": placement, "metrics": metrics})
+        placement_metrics.append({"placement": placement, "metrics": metrics,
+                                  **_follow_evidence(raw, metrics, bool(rows))})
     totals: JSONObject = {}
     for key in (*METRICS, "billed_charge_local_micro"):
         reported = [cast(JSONObject, bucket["metrics"])[key] for bucket in placement_metrics if cast(JSONObject, bucket["metrics"])[key] is not None]
@@ -68,7 +74,24 @@ def performance(client: Client, account_id: str, values: JSONObject, currency: s
             totals[key] = sum(cast(int | float, value) for value in reported) if reported else None
             if isinstance(totals[key], float) and not math.isfinite(cast(float, totals[key])):
                 raise RuntimeError(f"X Ads returned an invalid aggregate metric {key}.")
-    return {"campaign_id": campaign_id, "currency": currency, "ratios": _ratios(totals, placement_metrics), "start_time": values["start_time"], "end_time": values["end_time"], "metrics": totals, "placement_metrics": cast(list[JSONValue], placement_metrics)}
+    return {"campaign_id": campaign_id, "entity": entity, "entity_id": entity_id, "currency": currency, "ratios": _ratios(totals, placement_metrics), "start_time": values["start_time"], "end_time": values["end_time"], "metrics": totals, "placement_metrics": cast(list[JSONValue], placement_metrics)}
+
+
+def _follow_evidence(raw: JSONObject, metrics: JSONObject, has_row: bool) -> JSONObject:
+    """Keep the wire representation separate from X's UI convention."""
+    display = metrics["follows"]
+    if not has_row:
+        source = "NO_ROW"
+    elif "follows" not in raw:
+        source = "OMITTED"
+    elif display is None:
+        source = "NULL" if raw["follows"] is None else "NULL_BUCKET"
+        impressions = metrics["impressions"]
+        if isinstance(impressions, (int, float)) and impressions > 0:
+            display = 0
+    else:
+        source = "REPORTED"
+    return {"follows_source": source, "follows_ui_equivalent": display}
 
 
 def _metrics(raw: JSONObject, placement: str) -> JSONObject:
@@ -110,14 +133,47 @@ def reach(client: Client, account_id: str, values: JSONObject) -> JSONObject:
     return {**values, "total_audience_reach": total, "average_frequency": frequency}
 
 
-def _check_scope(row: JSONObject, params: dict[str, str]) -> None:
+def _scope_differences(row: JSONObject, params: dict[str, str]) -> list[str]:
+    """Return only fixed field names. Never include job contents or URLs."""
+    differences = [key for key in ("entity", "granularity", "placement", "segmentation_type", "country", "platform")
+                   if row.get(key) != params.get(key)]
+    if row.get("entity_ids") != [params["entity_ids"]]:
+        differences.append("entity_ids")
     groups = row.get("metric_groups")
-    if (row.get("entity_ids") != [params["entity_ids"]] or row.get("platform") is not None
-            or not isinstance(groups, list) or not all(isinstance(g, str) for g in groups)
-            or sorted(cast(list[str], groups)) != sorted(GROUPS.split(","))
-            or any(s.returned_time(row.get(k)) != params[k] for k in ("start_time", "end_time"))
-            or any(row.get(k) != params.get(k) for k in ("entity", "granularity", "placement", "segmentation_type", "country"))):
-        raise RuntimeError("X Ads audience report scope does not match the selected campaign and filters.")
+    if (not isinstance(groups, list) or not all(isinstance(g, str) for g in groups)
+            or sorted(cast(list[str], groups)) != sorted(GROUPS.split(","))):
+        differences.append("metric_groups")
+    differences.extend(k for k in ("start_time", "end_time") if s.returned_time(row.get(k)) != params[k])
+    return differences
+
+
+def _job_identity(job: JSONObject, account_id: str, expected: JSONValue = None) -> tuple[str, str]:
+    # The signed advertiser endpoint binds the account even if X omits the
+    # redundant echo. A present account must agree, including on discovery.
+    if job.get("account_id", account_id) != account_id:
+        raise RuntimeError("X Ads report account_id mismatch.")
+    # Use only exact decimal representations. Never restore digits from a
+    # float or choose one of two inconsistent identifiers.
+    ids: list[str] = []
+    for key in ("id_str", "id"):
+        value = job.get(key)
+        if value is None:
+            continue
+        if key == "id" and type(value) is int:
+            value = str(value)
+        if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,24}", value):
+            raise RuntimeError(f"X Ads report {key} is not an exact decimal identifier.")
+        ids.append(value)
+    if not ids:
+        raise RuntimeError("X Ads report is missing both id_str and id.")
+    if len(set(ids)) != 1:
+        raise RuntimeError("X Ads report id_str and id disagree.")
+    if expected is not None and ids[0] != expected:
+        raise RuntimeError("X Ads report job_id differs from the requested job.")
+    status = job.get("status")
+    if not isinstance(status, str) or not re.fullmatch("[A-Z_]{1,32}", status):
+        raise RuntimeError("X Ads report status is missing or invalid.")
+    return ids[0], status
 
 
 def _download(job_id: str, url: JSONValue) -> JSONObject:
@@ -159,7 +215,9 @@ def _segments(report: JSONObject, params: dict[str, str], account_id: str) -> li
     scope = request.get("params") if isinstance(request, dict) else None
     if not isinstance(scope, dict) or scope.get("account_id", account_id) != account_id:
         raise RuntimeError("X Ads did not identify the report scope.")
-    _check_scope(scope, params)
+    differences = _scope_differences(scope, params)
+    if differences:
+        raise RuntimeError("X Ads downloaded report mismatch in " + ", ".join(differences) + ".")
     rows, cursor = page_data(report, limit=1)
     if cursor or (rows and rows[0].get("id") != params["entity_ids"]):
         raise RuntimeError("X Ads returned unexpected campaign segments.")
@@ -187,12 +245,30 @@ def _segments(report: JSONObject, params: dict[str, str], account_id: str) -> li
     return results
 
 
-def audience(client: Client, account_id: str, values: JSONObject, currency: str, *, start: bool) -> JSONObject:
-    params = {
+def _report_params(values: JSONObject) -> dict[str, str]:
+    return {
         "entity": "CAMPAIGN", "entity_ids": str(values["campaign_id"]), "granularity": "TOTAL",
         "placement": "ALL_ON_TWITTER", "metric_groups": GROUPS,
         **{key: str(values[key]) for key in ("start_time", "end_time", "segmentation_type", "country") if key in values},
     }
+
+
+def find_reports(client: Client, account_id: str, values: JSONObject, page: dict[str, str], count: int) -> JSONObject:
+    """Recover matching jobs after ambiguous submissions without creating a job."""
+    jobs, cursor = page_data(client.request("GET", f"/stats/jobs/accounts/{account_id}", page), limit=count)
+    params = _report_params(values)
+    matches: list[JSONValue] = []
+    for job in jobs:
+        if _scope_differences(job, params):
+            continue
+        job_id, status = _job_identity(job, account_id)
+        matches.append({"job_id": job_id, "status": status, "created_at": s.returned_time(job.get("created_at")),
+                        "expires_at": s.returned_time(job.get("expires_at"))})
+    return {"reports": matches, "next_cursor": cursor}
+
+
+def audience(client: Client, account_id: str, values: JSONObject, currency: str, *, start: bool) -> JSONObject:
+    params = _report_params(values)
     path = f"/stats/jobs/accounts/{account_id}"
     if start:
         job = object_data(client.request("POST", path, params))
@@ -202,12 +278,10 @@ def audience(client: Client, account_id: str, values: JSONObject, currency: str,
         if not jobs:
             raise RuntimeError("X Ads report job unavailable or expired.")
         job = jobs[0]
-    job_id, status = job.get("id_str"), job.get("status")
-    if (not isinstance(job_id, str) or not re.fullmatch(r"[1-9][0-9]{0,24}", job_id)
-            or ("id" in job and str(job["id"]) != job_id) or (not start and job_id != values["job_id"])
-            or job.get("account_id") != account_id or not isinstance(status, str) or not re.fullmatch("[A-Z_]{1,32}", status)):
-        raise RuntimeError("X Ads returned an unexpected report job.")
-    _check_scope(job, params)
+    job_id, status = _job_identity(job, account_id, values.get("job_id"))
+    differences = _scope_differences(job, params)
+    if differences:
+        raise RuntimeError("X Ads report job mismatch in " + ", ".join(differences) + ".")
     result: JSONObject = {**values, "job_id": job_id, "status": status, "country": params.get("country"),
                           "placement": params["placement"], "currency": currency}
     if start:

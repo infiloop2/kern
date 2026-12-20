@@ -22,8 +22,8 @@ def run(page, url, log_in, open_home_integration):
     expect(guide).to_contain_text("one millionth of the funding currency")
     expect(guide).to_contain_text("No repost/reply creative")
     expect(guide).to_contain_text("What leaves this host")
-    expect(guide.locator(".guide-capability")).to_have_count(15)
-    for action in ("launch_campaign", "end_campaign", "get_performance", "get_reach", "start_audience_report", "get_audience_report"):
+    expect(guide.locator(".guide-capability")).to_have_count(16)
+    for action in ("launch_campaign", "end_campaign", "get_performance", "get_reach", "start_audience_report", "find_audience_reports", "get_audience_report"):
         capability = guide.locator(".guide-capability").filter(has=page.locator("h4 code", has_text=action))
         capability.locator(".guide-action-contract > summary").click()
         expect(capability).to_contain_text("account_id")
@@ -78,4 +78,4 @@ def run(page, url, log_in, open_home_integration):
     expect(empty_pre).to_contain_text("No expansion")
     assert json.loads(empty_pre.inner_text()) == empty_payload
     assert not errors, errors
-    print("X Ads four password fields, all 15 actions, objectives, 20-criterion and empty worldwide launch approvals are reviewable", flush=True)
+    print("X Ads four password fields, all 16 actions, objectives, 20-criterion and empty worldwide launch approvals are reviewable", flush=True)

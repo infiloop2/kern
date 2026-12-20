@@ -523,8 +523,9 @@ class XAdsTool:
             if action == "launch_campaign":
                 _launch_plan(tool_input)
             else:
-                for key in ("account_id", "campaign_id", "promotable_user_id", "line_item_id"):
-                    if key in properties:
+                required = cast(list[JSONValue], spec.input_schema.get("required", []))
+                for key in ("account_id", "campaign_id", "promotable_user_id", "line_item_id", "promoted_post_id"):
+                    if key in required or key in tool_input:
                         _id(tool_input.get(key), key)
                 if spec.approval == "direct":
                     read_parameters = self._read_parameters(action, tool_input, api)
@@ -538,6 +539,8 @@ class XAdsTool:
                         _id(tool_input.get("country"), "country")
                     elif "country" in tool_input:
                         raise ValueError("Supply country only for REGIONS or METROS.")
+                if action == "get_performance" and "promoted_post_id" in tool_input and "line_item_id" not in tool_input:
+                    raise ValueError("X Ads promoted_post_id requires its parent line_item_id.")
                 if action == "get_audience_report":
                     _id(tool_input.get("job_id"), "job", decimal=True)
                     offset = tool_input.get("offset", 0)
@@ -552,6 +555,8 @@ class XAdsTool:
             return ActionExecuted(self._read(client, action, tool_input, read_parameters))
         except (ValueError, RuntimeError) as exc:
             report_ads_failure("x_ads", action, exc, phase="proposal" if spec.approval == "operator" else "read")
+            if action == "start_audience_report":
+                return ActionFailed(f"{exc} Check find_audience_reports with the same inputs before considering another submission.")
             return ActionFailed(str(exc))
 
     def _read_parameters(self, action: str, values: JSONObject, api: HostAPI) -> tuple[dict[str, str], int]:
@@ -619,11 +624,23 @@ class XAdsTool:
             return {"ad_group": s.group(cast(JSONObject, bundle["ad_group"])), "targeting": [s.target(cast(JSONObject, row)) for row in cast(list[JSONValue], bundle["targeting"])], "promoted_posts": [s.promoted(cast(JSONObject, row)) for row in cast(list[JSONValue], bundle["promoted_posts"])]}
         if action == "get_reach":
             return analytics.reach(client, account_id, values)
-        if action in ("get_performance", "start_audience_report", "get_audience_report"):
+        if action in ("get_performance", "start_audience_report", "get_audience_report", "find_audience_reports"):
             campaign_id = str(values["campaign_id"])
             campaign = _entity(client, f"{prefix}/campaigns/{campaign_id}", campaign_id)
             currency = s.text(campaign, "currency")
+            if action == "find_audience_reports":
+                return analytics.find_reports(client, account_id, values, params, count)
             if action == "get_performance":
+                if "line_item_id" in values:
+                    group_id = str(values["line_item_id"])
+                    group = _entity(client, f"{prefix}/line_items/{group_id}", group_id)
+                    if group.get("campaign_id") != campaign_id:
+                        raise ValueError("X Ads ad group is outside this campaign.")
+                    if "promoted_post_id" in values:
+                        posts = complete_list(client, f"{prefix}/promoted_tweets", {"line_item_ids": group_id})
+                        matching = [post for post in posts if post.get("id") == values["promoted_post_id"]]
+                        if len(matching) != 1 or matching[0].get("line_item_id") != group_id or matching[0].get("deleted") is True:
+                            raise ValueError("X Ads did not confirm the promoted post in this ad group.")
                 return analytics.performance(client, account_id, values, currency)
             return analytics.audience(client, account_id, values, currency, start=action == "start_audience_report")
         raise ValueError("Unsupported X Ads read action.")

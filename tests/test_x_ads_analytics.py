@@ -179,3 +179,105 @@ class AnalyticsTest(unittest.TestCase):
         for body in (b"private", gzip.compress(b"private"), gzip.compress(b" " * (8 * 1024 * 1024 + 1))):
             self.download.return_value = body
             self.call("get_audience_report", READ, fail=True)
+
+    def test_follow_evidence_separates_null_omitted_empty_and_zero(self):
+        for fields, source, display in (({}, "OMITTED", None), ({"follows": None}, "NULL", 0),
+                                        ({"follows": [None]}, "NULL_BUCKET", 0), ({"follows": [0]}, "REPORTED", 0),
+                                        ({"follows": [3]}, "REPORTED", 3)):
+            self.provider.metrics = {"impressions": [25], **fields}
+            result = self.call("get_performance", WINDOW)
+            first, second, _ = result["placement_metrics"]
+            self.assertEqual((first["follows_source"], first["follows_ui_equivalent"]), (source, display))
+            self.assertEqual(result["metrics"]["follows"], display if source == "REPORTED" else None)
+            self.assertIsNone(second["follows_ui_equivalent"])
+        self.provider.metrics = {"impressions": [0], "follows": None}
+        first = self.call("get_performance", WINDOW)["placement_metrics"][0]
+        self.assertIsNone(first["follows_ui_equivalent"])
+        original = self.provider._respond
+        self.provider._respond = lambda m, p, q: {"data": []} if p.startswith("/stats/") else original(m, p, q)
+        first = self.call("get_performance", WINDOW)["placement_metrics"][0]
+        self.assertEqual(first["follows_source"], "NO_ROW")
+        self.assertIsNone(first["follows_ui_equivalent"])
+
+    def test_performance_drilldown_binds_account_campaign_and_association(self):
+        original = self.provider._respond
+
+        def respond(method, path, params):
+            if path == "/stats/accounts/" + ACCOUNT_ID:
+                self.assertEqual(method, "GET")
+                self.assertEqual((params["entity"], params["entity_ids"]), expected)
+                data = {"segment": None, "metrics": {"follows": [1]} if params["placement"] == "ALL_ON_TWITTER" else {}}
+                return {"data": [{"id": params["entity_ids"], "id_data": [data]}]}
+            return original(method, path, params)
+
+        self.provider._respond = respond
+        group = {**WINDOW, "line_item_id": "group1"}
+        post = {**group, "promoted_post_id": "ad1"}
+        for inputs, expected in ((WINDOW, ("CAMPAIGN", "camp1")), (group, ("LINE_ITEM", "group1")),
+                                 (post, ("PROMOTED_TWEET", "ad1"))):
+            result = self.call("get_performance", inputs)
+            self.assertEqual((result["entity"], result["entity_id"]), expected)
+            self.assertEqual(result["metrics"]["follows"], 1)
+        self.provider.calls.clear()
+        for bad in ({"promoted_post_id": "ad1"}, {"line_item_id": "a/b"}, {"line_item_id": "group1", "promoted_post_id": None}):
+            self.call("get_performance", {**WINDOW, **bad}, fail=True)
+        self.assertFalse(self.provider.calls)
+        self.provider.promoted[0]["line_item_id"] = "wrong"
+        self.call("get_performance", post, fail=True)
+        self.provider.group["campaign_id"] = "other"
+        self.call("get_performance", group, fail=True)
+        self.assertFalse(any(path.startswith("/stats/") for _, path, _ in self.provider.calls))
+        self.assertFalse(self.provider.writes)
+
+    def test_job_accepts_lossless_single_id_and_omitted_redundant_account(self):
+        self.download.return_value = gzip.compress(json.dumps(self.report).encode())
+        self.job.pop("account_id")
+        for identity in ({"id": int(JOB_ID)}, {"id": JOB_ID}, {"id_str": JOB_ID}):
+            self.job.pop("id", None)
+            self.job.pop("id_str", None)
+            self.job.update(identity)
+            self.assertEqual(self.call("start_audience_report", FILTERS)["job_id"], JOB_ID)
+            self.assertEqual(self.call("get_audience_report", READ)["status"], "SUCCESS")
+        self.assertEqual(self.download.call_count, 3)
+
+    def test_job_identifies_bad_fields_without_provider_values(self):
+        original = self.job
+        for fields, expected in (({"id": float(JOB_ID)}, "id"), ({"id": True}, "id"), ({"id_str": "private"}, "id_str"),
+                                 ({"id": 9}, "disagree"), ({"account_id": None}, "account_id"),
+                                 ({"id": None, "id_str": None}, "missing"), ({"status": "private"}, "status"),
+                                 ({"end_time": "private", "entity": "private"}, "end_time")):
+            self.job = {**original, **fields}
+            message = self.call("get_audience_report", READ, fail=True)
+            self.assertIn(expected, message)
+        self.assertIn("find_audience_reports", self.call("start_audience_report", FILTERS, fail=True))
+        self.assertEqual(len(self.provider.writes), 1)
+        self.download.assert_not_called()
+        self.assertNotIn("private", str(self.diagnostics.call_args_list))
+
+    def test_find_exact_jobs_without_post_or_download(self):
+        original = self.provider._respond
+        jobs = [{**self.job, "country": "different"}, {**self.job, "entity_ids": ["other"]},
+                {**self.job, "placement": "TREND"}, {**self.job, "start_time": WINDOW["end_time"]}]
+
+        def respond(method, path, params):
+            if path == JOB_PATH:
+                self.assertEqual(method, "GET")
+                if "cursor" not in params:
+                    self.assertEqual(params, {"count": "20"})
+                    return {"data": jobs, "next_cursor": "42"}
+                self.assertEqual(params, {"cursor": "42", "count": "5"})
+                return {"data": [{**self.job, "created_at": WINDOW["end_time"]}]}
+            return original(method, path, params)
+
+        self.provider._respond = respond
+        self.call("find_audience_reports", {**FILTERS, "cursor": "alice@example.com"}, fail=True)
+        self.assertFalse(self.provider.calls)
+        first = self.call("find_audience_reports", FILTERS)
+        self.assertEqual(first, {"reports": [], "next_cursor": "42"})
+        last = self.call("find_audience_reports", {**FILTERS, "cursor": first["next_cursor"], "count": 5})
+        self.assertEqual(last["reports"], [{"job_id": JOB_ID, "created_at": WINDOW["end_time"],
+                                           "expires_at": None, "status": "SUCCESS"}])
+        jobs.append({**self.job, "account_id": "other"})
+        self.call("find_audience_reports", FILTERS, fail=True)
+        self.download.assert_not_called()
+        self.assertFalse(self.provider.writes)
