@@ -57,6 +57,7 @@ GUARDED_FIELDS = {
     ("x_ads", "lookup_targeting", "query"),
     ("x_ads", "list_campaigns", "cursor"),
     ("x_ads", "get_campaign", "cursor"),
+    ("x_ads", "find_audience_reports", "cursor"),
     ("indexnow", "submit_urls", "urls"),
     ("seo_metrics_api", "get_keyword_metrics", "keywords"),
     ("ahrefs_domain_rating", "get_domain_rating", "domain"),
@@ -387,13 +388,16 @@ EXEMPT_FIELDS = {
     ("x_ads", "get_ad_group", "line_item_id"): TYPED,
     ("x_ads", "get_performance", "account_id"): TYPED,
     ("x_ads", "get_performance", "campaign_id"): TYPED,
+    ("x_ads", "get_performance", "line_item_id"): TYPED,
+    ("x_ads", "get_performance", "promoted_post_id"): TYPED,
+    ("x_ads", "find_audience_reports", "count"): TYPED,
     ("x_ads", "get_performance", "start_time"): TYPED,
     ("x_ads", "get_performance", "end_time"): TYPED,
     **{("x_ads", action, field): TYPED
-       for action in ("get_reach", "start_audience_report", "get_audience_report")
+       for action in ("get_reach", "start_audience_report", "get_audience_report", "find_audience_reports")
        for field in ("account_id", "campaign_id", "start_time", "end_time")},
     **{("x_ads", action, field): TYPED
-       for action in ("start_audience_report", "get_audience_report")
+       for action in ("start_audience_report", "get_audience_report", "find_audience_reports")
        for field in ("country", "segmentation_type")},
     ("x_ads", "get_audience_report", "job_id"): TYPED,
     ("x_ads", "get_audience_report", "offset"): TYPED,
