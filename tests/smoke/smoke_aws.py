@@ -596,9 +596,6 @@ SMOKE_TOOL_CALLS: dict[str, tuple[tuple[str, dict], ...]] = {
         ("query_visits", {"project_id": "prj_smoke", "start_date": "2026-09-01", "end_date": "2026-09-01"}),
         ("list_teams", {}),
     ),
-    "twitterapi_io": (
-        ("search_tweets", {"query": "Kern", "query_type": "Latest"}),
-    ),
     # Fresh-host checks leave X Ads unconfigured and require every action to
     # fail closed. These are schema fixtures, never live advertising requests.
     "x_ads": (

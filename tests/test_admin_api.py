@@ -6346,6 +6346,19 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         self.assertEqual(events["events"], [])
 
 
+class RemovedToolRoutesTests(unittest.TestCase):
+    def test_twitterapi_io_cannot_be_reconfigured_or_enabled(self) -> None:
+        with patch.object(state, "mutation") as mutation:
+            for method, operation, body in (
+                ("PUT", "config", {"key": "TWITTERAPI_IO_API_KEY", "value": "new-key"}),
+                ("POST", "enable", {}),
+            ):
+                with self.subTest(operation=operation), self.assertRaisesRegex(admin_api.ApiError, "unknown tool: twitterapi_io") as error:
+                    tools_admin_api.tools_route(method, f"/v1/tools/twitterapi_io/{operation}", body)
+                self.assertEqual(error.exception.status, 404)
+            mutation.assert_not_called()
+
+
 class ToolRoutesTests(unittest.TestCase):
     def setUp(self) -> None:
         pg_harness.reset_database()
@@ -6415,6 +6428,7 @@ class ToolRoutesTests(unittest.TestCase):
             }.issubset({entry["tool_id"] for entry in body["tools"]})
         )
         self.assertNotIn("linkedin_discovery", {entry["tool_id"] for entry in body["tools"]})
+        self.assertNotIn("twitterapi_io", {entry["tool_id"] for entry in body["tools"]})
         search = self.tool_entry(body, "google_search")
         self.assertEqual(search["display_name"], "Google Search (Serper)")
         self.assertFalse(search["enabled"])

@@ -2,8 +2,12 @@
 
 import copy
 import gzip
+import io
 import json
 import unittest
+import urllib.parse
+import urllib.request
+from email.message import Message
 from unittest.mock import patch
 
 from host.tools import x_ads
@@ -276,8 +280,175 @@ class AnalyticsTest(unittest.TestCase):
         self.assertEqual(first, {"reports": [], "next_cursor": "42"})
         last = self.call("find_audience_reports", {**FILTERS, "cursor": first["next_cursor"], "count": 5})
         self.assertEqual(last["reports"], [{"job_id": JOB_ID, "created_at": WINDOW["end_time"],
-                                           "expires_at": None, "status": "SUCCESS"}])
+                                           "expires_at": None, "status": "SUCCESS", "location_issue": None}])
         jobs.append({**self.job, "account_id": "other"})
         self.call("find_audience_reports", FILTERS, fail=True)
         self.download.assert_not_called()
         self.assertFalse(self.provider.writes)
+
+    def test_location_validation_before_any_download(self):
+        bad = (
+            (None, "missing URL"), (False, "URL type"), ("", "missing URL"),
+            (URL + "?Signature=" + "x" * 8192, "length"), (URL + "\t", "characters"),
+            (URL + "#private", "fragment"), (URL + "\\private", "backslash"),
+            (URL.replace("https:", "http:"), "HTTPS"),
+            (URL.replace("ton.twimg.com", "ton.twimg.com.private"), "authority"),
+            (URL.replace("ton.twimg.com", "private@ton.twimg.com"), "authority"),
+            (URL.replace("ton.twimg.com", "ton.twimg.com@private"), "authority"),
+            (URL.replace("ton.twimg.com", "ton.twimg.com:443"), "authority"),
+            (URL.replace("/advertiser-", "/private/advertiser-"), "directory"),
+            (URL.replace("stats_job", "../stats_job"), "nested"),
+            (URL.replace("stats_job", "%2e%2e%2fstats_job"), "encoded"),
+            (URL.replace(JOB_ID, "7" + JOB_ID), "job id mismatch"),
+            (URL.replace(JOB_ID, JOB_ID + "8"), "job id mismatch"),
+            (URL.replace(".json.gz", ".txt"), "extension"),
+            (URL.replace("stats_job_", "private_"), "structure"),
+            (URL.replace(".json.gz", "_" + "x" * 129 + ".json.gz"), "structure"),
+            (URL + "?private", "query"), (URL + "?token=private&TOKEN=two", "duplicate"),
+            (URL + "?token=private%GG", "malformed"), (URL + "?token=private&", "malformed"),
+            (URL + "?" + "&".join(f"k{i}=private" for i in range(25)), "too many"),
+        )
+        for location, reason in bad:
+            with self.subTest(reason=reason):
+                self.job["url"] = location
+                self.assertIn(reason, self.call("get_audience_report", READ, fail=True))
+        self.download.assert_not_called()
+        self.assertFalse(self.provider.writes)
+        self.assertNotIn("private", str(self.diagnostics.call_args_list))
+
+    def test_discovery_classifies_only_matching_success_without_fetch(self):
+        original = self.provider._respond
+
+        def respond(method, path, params):
+            if path != JOB_PATH:
+                return original(method, path, params)
+            return {"data": [self.job]}
+
+        self.provider._respond = respond
+        for state, url, issue in (("PROCESSING", None, None), ("FAILED", "private", None),
+                                  ("SUCCESS", URL, None), ("SUCCESS", None, "missing URL"),
+                                  ("SUCCESS", URL + "?Signature=private", None),
+                                  ("SUCCESS", URL.replace(JOB_ID, "3"), "filename job id mismatch")):
+            self.job.update(status=state, url=url)
+            row = self.call("find_audience_reports", FILTERS)["reports"][0]
+            self.assertEqual(row["location_issue"], issue)
+            self.assertNotIn("private", str(row))
+        self.download.assert_not_called()
+        self.assertFalse(self.provider.writes)
+
+    def test_versioned_and_signed_files_still_require_exact_downloaded_scope(self):
+        self.download.return_value = gzip.compress(json.dumps(self.report).encode())
+        for suffix in ("", "-x", "_Abc123", "." + "x" * 128):
+            location = URL.replace(".json.gz", suffix + ".json.gz") + "?Expires=123&Signature=private%2Fabc%3D&Key-Pair-Id=k"
+            self.job["url"] = location
+            result = self.call("get_audience_report", READ)
+            self.assertEqual(len(result["segments"]), 1)
+            self.assertNotIn("private", str(result))
+            self.assertEqual(self.download.call_args.args, ("GET", location))
+        self.report["request"]["params"]["entity_ids"] = ["other"]
+        self.download.return_value = gzip.compress(json.dumps(self.report).encode())
+        self.assertIn("entity_ids", self.call("get_audience_report", READ, fail=True))
+        self.assertNotIn("private", str(self.diagnostics.call_args_list))
+
+    def test_corrupt_or_oversize_archive_and_page_boundaries(self):
+        for data, reason in ((b"", "JSON"), (b"private", "gzip"), (gzip.compress(b"{}")[:-2], "gzip"),
+                             (gzip.compress(b"x" * (8 * 1024 * 1024 + 1)), "expanded"),
+                             (gzip.compress(b"private"), "JSON")):
+            self.download.return_value = data
+            self.assertIn(reason, self.call("get_audience_report", READ, fail=True))
+        self.items[:] = [{"segment": str(i), "metrics": {"impressions": [i]}} for i in range(1000)]
+        self.download.return_value = gzip.compress(json.dumps(self.report).encode())
+        last = self.call("get_audience_report", {**READ, "offset": 980})
+        self.assertEqual(len(last["segments"]), 20)
+        self.assertEqual(last["segments"][-1]["metrics"]["impressions"], 999)
+        self.assertIsNone(last["next_offset"])
+        self.items.append({"segment": "1000", "metrics": {}})
+        self.download.return_value = gzip.compress(json.dumps(self.report).encode())
+        self.assertIn("oversized", self.call("get_audience_report", READ, fail=True))
+
+
+class AudienceTransportTest(unittest.TestCase):
+    """Exercise the actual URL opener, OAuth, gzip and result wiring offline."""
+
+    def setUp(self):
+        self.api = host_api()
+        self.provider = AdsProvider()
+        self.diagnostics = self.enterContext(patch("host.tools.shared.ads_diagnostics.host_errors.emit_record"))
+        self.enterContext(patch.object(urllib.request.HTTPSHandler, "https_open", side_effect=self.respond))
+        self.location = URL + "?Expires=1876520000&Signature=private%2Fabc%3D"
+        self.status = 200
+        self.files = []
+        self.scope = {"entity_ids": ["camp1"], "entity": "CAMPAIGN", "granularity": "TOTAL",
+                      "metric_groups": ["ENGAGEMENT", "BILLING", "VIDEO"], "placement": "ALL_ON_TWITTER",
+                      **{k: FILTERS[k] for k in ("country", "segmentation_type", "start_time", "end_time")}}
+        self.payload = {"request": {"params": self.scope}, "data": [{"id": "camp1", "id_data": [
+            {"segment": str(i), "metrics": {"impressions": [i + 1]}} for i in range(21)]}]}
+        self.body = gzip.compress(json.dumps(self.payload).encode())
+
+    def respond(self, request):
+        self.assertEqual(request.get_method(), "GET")
+        parts = urllib.parse.urlsplit(request.full_url)
+        headers = Message()
+        status = 200
+        if parts.netloc == "ads-api.x.com":
+            self.assertTrue(request.get_header("Authorization").startswith("OAuth "))
+            path = parts.path.removeprefix("/12")
+            params = dict(urllib.parse.parse_qsl(parts.query))
+            if path == JOB_PATH:
+                self.assertIn(params, ({"count": "20"}, {"job_ids": JOB_ID}))
+                data = {"data": [{**self.scope, "account_id": ACCOUNT_ID, "id": int(JOB_ID),
+                                  "status": "SUCCESS", "url": self.location}]}
+            else:
+                data = self.provider._respond("GET", path, params)
+            body = json.dumps(data).encode()
+        else:
+            self.assertEqual(request.full_url, self.location)
+            self.assertIsNone(request.get_header("Authorization"))
+            self.assertIsNone(request.get_header("Cookie"))
+            self.files.append(request.full_url)
+            status = self.status
+            if status == 302:
+                headers["Location"] = "https://private.invalid/redirect"
+            body = self.body if status == 200 else b"private error body"
+        response = urllib.request.addinfourl(io.BytesIO(body), headers, request.full_url, status)
+        response.msg = "test"
+        return response
+
+    def test_discovery_retrieval_and_paging_through_https_handler(self):
+        result = x_ads.BUNDLED_TOOL.execute("find_audience_reports", FILTERS, self.api)
+        assert_matches_output_schema(self, MANIFEST, "find_audience_reports", result)
+        self.assertIsNone(result.result["reports"][0]["location_issue"])
+        self.assertNotIn("private", str(result))
+        self.assertFalse(self.files)
+        values = {**FILTERS, "job_id": result.result["reports"][0]["job_id"]}
+        for offset, size in ((0, 20), (20, 1)):
+            page = x_ads.BUNDLED_TOOL.execute("get_audience_report", {**values, "offset": offset}, self.api)
+            assert_matches_output_schema(self, MANIFEST, "get_audience_report", page)
+            self.assertNotIn("private", str(page))
+            self.assertEqual(len(page.result["segments"]), size)
+            self.assertEqual(page.result["segments"][0]["metrics"]["impressions"], offset + 1)
+            self.assertEqual(page.result["next_offset"], 20 if offset == 0 else None)
+        self.assertEqual(self.files, [self.location, self.location])
+        self.diagnostics.assert_not_called()
+
+    def test_redirect_expiry_and_size_fail_once_without_leaks(self):
+        for status in (302, 403, 404, 410, 500, 200):
+            with self.subTest(status=status):
+                self.status = status
+                self.files.clear()
+                self.diagnostics.reset_mock()
+                self.body = b"x" * (2 * 1024 * 1024 + 1)
+                result = x_ads.BUNDLED_TOOL.execute("get_audience_report", READ, self.api)
+                self.assertIsInstance(result, ActionFailed)
+                self.assertEqual(self.files, [self.location])
+                self.diagnostics.assert_called_once()
+                context = self.diagnostics.call_args.args[0]["context"]
+                self.assertEqual(context["http_status"], status if status != 200 else 0)
+                self.assertNotIn("private", str(self.diagnostics.call_args_list))
+                self.assertNotIn("private", result.error)
+                if status == 302:
+                    self.assertIn("redirect refused", result.error)
+                elif status in (403, 404, 410):
+                    self.assertIn("expiry", result.error)
+                elif status == 200:
+                    self.assertIn("compressed size limit", result.error)

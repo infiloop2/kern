@@ -14,7 +14,7 @@ from host.runtime.tools import tools_host, api as tools_api
 from host.tools.host_api import ApprovalRecord
 from host.tools.results import ActionExecuted, ActionFailed, ApprovalExecuted
 from host.runtime.admin_api import tools_client
-from host.tools import runway, twitter, twitterapi_io
+from host.tools import runway, twitter
 from host.tools.runway import costs as runway_costs
 from host.tools.twitter import costs as x_costs
 from test_tools import FakeHostAPI
@@ -117,19 +117,20 @@ class CostAPITests(TestCase):
 
     def test_api_reports_catalog_and_tool_totals(self):
         with patch.object(state, "tool_cost_usage", return_value={"month_to_date": "1.200000003", "tools": [
-                {"tool_id": "retired_tool", "month_to_date": "1"},
+                {"tool_id": "twitterapi_io", "month_to_date": "1"},
                 {"tool_id": "runway", "month_to_date": "0.000000003"},
-                {"tool_id": "twitterapi_io", "month_to_date": "0.2"}]}), patch.object(state, "enabled_tool_ids", return_value={"runway", "twitter"}):
+                {"tool_id": "reddit_scrapecreators", "month_to_date": "0.2"}]}), patch.object(state, "enabled_tool_ids", return_value={"runway", "twitter"}):
             result = tools_client.tools_route("GET", "/v1/tools/usage", None)
         self.assertNotIn("actions", result)
         self.assertEqual(set(result), {"month_to_date", "tools"})
-        self.assertNotIn("retired_tool", {tool["tool_id"] for tool in result["tools"]})
+        self.assertEqual(result["month_to_date"], "1.200000003")
+        self.assertNotIn("twitterapi_io", {tool["tool_id"] for tool in result["tools"]})
         runway_meta = next(tool for tool in result["tools"] if tool["tool_id"] == "runway")
         self.assertTrue(runway_meta["enabled"])
         self.assertEqual(runway_meta["month_to_date"], "0.000000003")
         self.assertNotIn("actions", runway_meta)
         self.assertNotIn("charges", runway_meta)
-        disabled = next(tool for tool in result["tools"] if tool["tool_id"] == "twitterapi_io")
+        disabled = next(tool for tool in result["tools"] if tool["tool_id"] == "reddit_scrapecreators")
         self.assertFalse(disabled["enabled"])
         self.assertEqual(disabled["month_to_date"], "0.2")
         enabled_without_spend = next(tool for tool in result["tools"] if tool["tool_id"] == "twitter")
@@ -167,22 +168,6 @@ class ProviderCostTests(TestCase):
                 result = twitter.BUNDLED_TOOL.execute_approved(approval, api)
             self.assertIsInstance(result, ActionFailed)
             self.assertEqual(api.costs.calls, [(expected, "")])
-
-    def test_twitterapi_bills_full_provider_page_and_empty_minimum(self):
-        for posts, expected in (([], "0.00015"), ([{"id": str(i)} for i in range(20)], "0.00300")):
-            api = FakeHostAPI()
-            api.config["TWITTERAPI_IO_API_KEY"] = "key"
-            with patch.object(twitterapi_io, "_search", return_value={"tweets": posts}):
-                twitterapi_io.BUNDLED_TOOL.execute("search_tweets", {"query": "test", "max_results": "1"}, api)
-            self.assertEqual(api.costs.calls[0][0], expected)
-
-    def test_twitterapi_bills_minimum_on_successful_malformed_response(self):
-        for response in ({}, {"tweets": None}, {"tweets": "invalid"}):
-            api = FakeHostAPI()
-            api.config["TWITTERAPI_IO_API_KEY"] = "key"
-            with self.subTest(response=response), patch.object(twitterapi_io, "_search", return_value=response):
-                twitterapi_io.BUNDLED_TOOL.execute("search_tweets", {"query": "test"}, api)
-            self.assertEqual(api.costs.calls[0][0], "0.00015")
 
     def test_runway_reports_only_calculable_accepted_tasks(self):
         api = FakeHostAPI()
