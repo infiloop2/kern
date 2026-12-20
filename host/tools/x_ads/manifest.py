@@ -54,19 +54,65 @@ READ_POLICY = "Read-only OAuth 1.0a signed request to ads-api.x.com. The selecte
 WRITE_POLICY = "Preparation sends advertiser, funding, user, post or campaign ids to X for read-only validation before approval. Exact settings, creative, numeric follower seeds, expansion and geographic scope are shown in Approvals > View exact request. Writes occur once after approval, bound to the same credentials and authenticated user. Launch creates new paused entities, verifies them and activates delivery under one approval. End rechecks ownership and role while allowing delivery/settings drift. Advertising spend is billed by X to the selected funding source."
 READ_COST = "No per-request Ads API price is asserted. Provider quota and your X agreement apply. This tool does not report advertising spend to Kern Tools costs; performance returns X's provisional billing metrics separately."
 WRITE_COST = "Preparation/revalidation uses Ads API reads. Launch can spend immediately or at its approved start, charged by X in the selected funding currency. AUTO bidding provides no per-engagement maximum bid. Explicit daily and total budgets apply. API charges, taxes and final invoices follow your X agreement and are not estimated as Kern tool costs."
-METRICS = ("impressions", "engagements", "clicks", "url_clicks", "likes", "retweets", "replies", "follows", "video_total_views")
+METRICS = (
+    "impressions", "engagements", "clicks", "url_clicks", "likes", "retweets", "replies", "follows",
+    "card_engagements", "app_clicks", "qualified_impressions", "carousel_swipes", "billed_engagements",
+    "video_total_views", "video_content_starts", "video_views_25", "video_views_50", "video_views_75",
+    "video_views_100", "video_3s100pct_views", "video_6s_views", "video_15s_views", "video_cta_clicks",
+)
+SPEND = "billed_charge_local_micro"
+# Ratios are computed from matched totals, never averaged across placements.
+RATIOS = {
+    "view_rate": ("video_total_views", "impressions"),
+    "completion_rate_per_start": ("video_views_100", "video_content_starts"),
+    "follows_per_impression": ("follows", "impressions"),
+    "cost_per_view": (SPEND, "video_total_views"),
+    "cost_per_completion": (SPEND, "video_views_100"),
+    "cost_per_follow": (SPEND, "follows"),
+}
+RATIO_SCHEMA = out.obj({
+    key: out.nullable({"type": "number"}, f"{a} divided by {b}. " + (
+        "Converted from micros to funding currency." if a == SPEND else "Fraction, not percent."
+    )) for key, (a, b) in RATIOS.items()
+}, list(RATIOS))
 STATS_SCHEMA = out.obj({
     **{key: out.nullable({"type": "number"}, "X's TOTAL metric; null when absent, withheld or incomplete.") for key in METRICS},
     "billed_charge_local_micro": out.nullable({"type": "string"}, "Provisional advertiser spend in funding-currency micros, or null. Generally final within three days, but X can correct billing for up to 14 days. Not an API read fee or final invoice."),
 }, [*METRICS, "billed_charge_local_micro"])
 
 
+WINDOW: JSONObject = {**ACCOUNT, "campaign_id": ID, "start_time": TIME, "end_time": TIME}
+DIMENSIONS = ("AGE", "GENDER", "PLATFORMS", "REGIONS", "METROS")
+DIMENSION: JSONObject = {"type": "string", "enum": list(DIMENSIONS), "description": "One X audience breakdown."}
+COUNTRY = {**ID, "description": "X location id from lookup_targeting COUNTRIES. Required only for REGIONS and METROS."}
+AUDIENCE: JSONObject = {**WINDOW, "segmentation_type": DIMENSION, "country": COUNTRY}
+JOB = out.text("Positive decimal X analytics job id, up to 25 digits.")
+REPORT_FIELDS: JSONObject = {
+    **AUDIENCE, "country": out.nullable(COUNTRY, "X country id for geography, otherwise null."),
+    "job_id": JOB, "status": out.text("X report status. Only SUCCESS on get_audience_report supplies rows."),
+    "currency": out.text("Funding currency."), "placement": out.text("ALL_ON_TWITTER only."),
+}
+REPORT_PAGE: JSONObject = {
+    **REPORT_FIELDS,
+    "segments": out.array_of(out.obj({
+        "segment_value": out.nullable({"type": "string"}, "X segment code when available."),
+        "segment_name": out.nullable({"type": "string"}, "X segment label when available."),
+        "metrics": STATS_SCHEMA, "ratios": RATIO_SCHEMA,
+    }, ["segment_value", "segment_name", "metrics", "ratios"]), "Up to 20 rows in provider order. Segments may not sum to campaign totals."),
+    "next_offset": out.nullable({"type": "integer"}, "Repeat the same job with this offset for additional rows."),
+}
+REPORT_POLICY = ("Direct analytics access. Signed requests to ads-api.x.com include account, campaign, dates, "
+                 "dimension and applicable country or job id. Starting a report creates a temporary X analytics job "
+                 "and uses quota without changing ads. Successful report retrieval downloads a bounded gzip from "
+                 "ton.twimg.com without OAuth. Aggregate audience data enters model context and call history.")
+
+
 def page_output(key: str, row_schema: JSONObject) -> JSONObject:
     return out.obj({key: out.array_of(row_schema, "One bounded provider page."), "next_cursor": out.nullable({"type": "string"}, "Continue explicitly; null means no next page.")}, [key, "next_cursor"])
 
 
-def read(action: str, description: str, properties: JSONObject, result: JSONObject, required: list[str] | None = None) -> ActionSpec:
-    return ActionSpec(id=action, description=description, data_policy=READ_POLICY, cost_description=READ_COST, input_schema=schema(properties, required), output_schema=result)
+def read(action: str, description: str, properties: JSONObject, result: JSONObject, required: list[str] | None = None, *, policy: str = READ_POLICY) -> ActionSpec:
+    return ActionSpec(id=action, description=description, data_policy=policy, cost_description=READ_COST, input_schema=schema(properties, required), output_schema=result)
 
 
 DIRECT = (
@@ -94,16 +140,26 @@ DIRECT = (
     read("get_ad_group", "Read one ad group with provider serving eligibility/reasons and complete targeting and promoted-post associations, up to 100 each. Fails if either list is incomplete.", {**ACCOUNT, "line_item_id": ID}, out.obj({
         "ad_group": s.GROUP_SCHEMA, "targeting": out.array_of(s.TARGET_SCHEMA, "Complete targeting."), "promoted_posts": out.array_of(s.PROMOTED_SCHEMA, "Complete promoted-post associations."),
     }, ["ad_group", "targeting", "promoted_posts"]), ["account_id", "line_item_id"]),
-    read("get_performance", "Read TOTAL campaign metrics across ALL_ON_TWITTER, SPOTLIGHT and TREND for a whole-hour UTC window of at most seven days, using three bounded analytics reads. Return each placement and sums of reported values; all-missing totals remain null. Malformed metric series or values fail explicitly with metric/placement names, without raw values. Spend is generally final within three days but billing can be corrected for up to 14 days; this is not a final invoice.", {
+    read("get_performance", "Read TOTAL campaign metrics including video starts, quartiles, 3s/6s/15s views, follows and derived costs/rates across ALL_ON_TWITTER, SPOTLIGHT and TREND for a whole-hour UTC window of at most seven days, using three bounded analytics reads. End exclusive. No exact watch time. Return each placement and sums of reported values; all-missing totals remain null. Malformed metric series or values fail explicitly with metric/placement names, without raw values. Spend is generally final within three days but billing can be corrected for up to 14 days; this is not a final invoice.", {
         **ACCOUNT, "campaign_id": ID, "start_time": TIME, "end_time": TIME,
-    }, out.obj({"campaign_id": ID, "currency": out.text("Funding currency."), "start_time": TIME, "end_time": TIME, "metrics": STATS_SCHEMA,
+    }, out.obj({"campaign_id": ID, "currency": out.text("Funding currency."), "start_time": TIME, "end_time": TIME, "metrics": STATS_SCHEMA, "ratios": RATIO_SCHEMA,
         "placement_metrics": out.array_of(out.obj({"placement": {"type": "string", "enum": ["ALL_ON_TWITTER", "SPOTLIGHT", "TREND"]}, "metrics": STATS_SCHEMA}, ["placement", "metrics"]), "All three placement buckets. Missing values remain null; aggregate metrics sum reported values and remain null when every bucket is missing."),
-    }, ["campaign_id", "currency", "start_time", "end_time", "metrics", "placement_metrics"]), ["account_id", "campaign_id", "start_time", "end_time"]),
+    }, ["campaign_id", "currency", "start_time", "end_time", "metrics", "ratios", "placement_metrics"]), ["account_id", "campaign_id", "start_time", "end_time"]),
+    read("get_reach", "Read campaign audience reach and average frequency for one whole-hour UTC window up to seven days, end exclusive. Do not sum reach across windows.",
+         WINDOW, out.obj({**WINDOW,
+             "total_audience_reach": out.nullable({"type": "integer"}, "X campaign reach for this window."),
+             "average_frequency": out.nullable({"type": "number"}, "Average exposures per reached user."),
+         }, [*WINDOW, "total_audience_reach", "average_frequency"]), list(WINDOW)),
+    read("start_audience_report", "Submit one temporary X analytics job for campaign totals by AGE, GENDER, PLATFORMS, REGIONS or METROS on ALL_ON_TWITTER. Whole-hour UTC, up to seven days, end exclusive. Supply country id only for the two geographic dimensions. No worldwide country ranking. Save job_id and original inputs for get_audience_report.",
+         AUDIENCE, out.obj(REPORT_FIELDS, list(REPORT_FIELDS)), [*WINDOW, "segmentation_type"], policy=REPORT_POLICY),
+    read("get_audience_report", "Check one job once with its exact original inputs. PROCESSING means check later with the same id. On SUCCESS read up to 20 segments per call. Each page re-downloads the same report. No automatic retry or job creation.",
+         {**AUDIENCE, "job_id": JOB, "offset": out.integer("Zero by default. Use next_offset, maximum 999.")},
+         out.obj(REPORT_PAGE, list(REPORT_PAGE)), [*WINDOW, "segmentation_type", "job_id"], policy=REPORT_POLICY),
 )
 PROTECTIONS = {
     action.id: {
         key: guarded_input(allow_machine_tokens=True) if key == "cursor" else guarded_input() if key == "query" else validated_input(
-            "Bounded integer page size, fixed enum, base-36 id, UTC timestamp, or two-letter country code; semantic validation before egress."
+            "Bounded integer page size or offset, fixed enum, decimal job id, base-36 id, UTC timestamp, or two-letter country code; semantic validation before egress."
         )
         for key in cast(JSONObject, action.input_schema["properties"])
     } for action in DIRECT
@@ -140,20 +196,22 @@ MANIFEST = ToolManifest(
         "Campaign and ad-group reads expose effective_status (bounded provider code), nullable servable and up to 32 reasons_not_servable codes with an explicit truncation flag. Missing/null provider fields remain null; [] means X supplied an empty reason list. Malformed flags/codes fail the read without echoing values. X may omit these fields, particularly on ad groups. ACTIVE, servable=true and an empty reason list establish configuration/eligibility only; positive reported impressions establish observed delivery, while billed_charge_local_micro establishes provisional spend. No extra provider requests or campaign changes are made to inspect these fields.",
         "End pauses parent delivery and retains the campaign/reporting. Its approval binds credentials, authenticated user, advertiser and campaign identity, rechecking ownership and role without blocking on volatile delivery/status or campaign-settings drift. Kern offers no resume, update or permanent deletion; someone with X Ads Manager access can resume there. Stopping can take time, and past spend remains billable. To change approved terms, end delivery and launch a new campaign with a new ID and separate reporting history.",
         "The single approved launch has multiple sequential writes without provider idempotency. Any partial/unknown outcome stops further work, identifies confirmed ids and the attempted stage, and requires inspection before a fresh approval. No automatic retry, rollback, deletion or hidden activation. A failed final activation response may still mean delivery is active; inspect X Ads immediately.",
+        "get_performance includes video starts, 25/50/75/100% plays, 3s fully in view, 6s and 15s (or 95% duration) views, CTA clicks and billed engagements. These counts cannot establish watch time. Follows are X-reported actions, not net follower growth. Ratios are null for missing inputs, zero denominators or inconsistent placement coverage. Costs use currency units. get_reach reads reach and average frequency independently.",
+        "start_audience_report submits one temporary analytics job without approval. get_audience_report checks its exact scope and downloads the completed file in memory (2 MiB compressed, 8 MiB expanded, 1,000 rows maximum). No OAuth header goes to the download host. Each call uses X quota. Results are for ALL_ON_TWITTER only. Segments can lag or overlap, so avoid summing them. For geography select REGIONS or METROS within one country from lookup_targeting. No country leaderboard or individual viewer identities.",
         "No live Ads activation or spend is exercised by tests; objective/audience behavior is documentation-backed and mocked, not live-validated. Reads disclose data and consume provider quota without approval; no per-call API price is invented. Performance covers ALL_ON_TWITTER, SPOTLIGHT and TREND in three bounded reads with a placement breakdown. Missing metrics, explicit nulls and [null] remain null; reported zero stays zero. Malformed TOTAL series or invalid values fail the read with a controlled metric/placement label and one Host diagnostic instead of returning null or partial totals. Totals sum reported values and stay null when all buckets are missing. Advertising spend is in the funding currency and is not a USD Kern Tools API charge. Spend is generally final within three days, but billing corrections can continue for up to 14 days.",
     ),
     setup_steps=(
         SetupStep("Confirm the approved app", "Use the exact developer app approved for Ads campaign management (Standard Access), with OAuth1 Read and Write permission. Conversion-only access, an active project, ordinary X API access or Browser sign-in does not establish Ads access. Verify the App ID in your developer console; Kern does not infer which app was approved.", "https://developer.x.com/", "Open X Developer Console"),
         SetupStep("Check advertiser access and billing", "The token's user needs ACCOUNT_ADMIN or AD_MANAGER to launch or end campaigns. Analysts can read what X permits. Establish advertiser eligibility and a funding instrument in X Ads. FULL promotable users are the identities whose existing posts can be promoted.", "https://ads.x.com/", "Open X Ads"),
         SetupStep("Save the four Ads credentials", "For your own account, use the approved app's OAuth1 API Key/Secret and user Access Token/Secret. For another authorized user, obtain its pair through X's supported three-legged OAuth1 flow outside this initial integration. Enter secrets only in these write-only fields, never in Chat. Set app Read and Write before issuing the token; if you change app permissions, issue a new token in X and replace its matching pair here. Kern does not rotate credentials or import organic X connections.", show_config=True),
-        SetupStep("Enable and verify", "Enable X Ads, then ask the agent to run list_accounts, get_account, list_funding_sources and list_promotable_users for your selected advertiser. These are live reads, not a billing test. Tools-service requests reach only ads-api.x.com; enabling agent Network access to the Ads API is not needed for this bundled tool."),
+        SetupStep("Enable and verify", "Enable X Ads, then ask the agent to run list_accounts, get_account, list_funding_sources and list_promotable_users for your selected advertiser. These are live reads, not a billing test. Tools-service requests reach ads-api.x.com and report downloads use ton.twimg.com; enabling agent Network access to the Ads API is not needed for this bundled tool."),
         SetupStep("Approve launch or end", "Select an explicit funding source and existing post with list_posts; find audience values with lookup_targeting and numeric follower seeds with an existing organic lookup tool if needed. Supply explicit targeting, including [] for no criteria, and optional objective/expansion. launch_campaign queues the complete proposal. Inspect View exact request, then approve once to create paused entities, verify and activate. end_campaign pauses parent delivery while retaining reporting; Kern has no resume/update/delete. Inspect any partial IDs before another proposal."),
     ),
     data_summary=DataSummary(cards=(
         DataSummaryCard("What leaves this host", points=(DataSummaryPoint("Reads", "Signed authentication, selected account/entity/user ids, lookup text, filters and cursors reach X before approval; advertiser, funding, post and metrics data enters Chat context/history."), DataSummaryPoint("Approved writes", "Campaign names, budgets, dates, objective, numeric follower seeds, expansion, targeting values, existing post ids and state changes reach X only after approval. Existing attached media is promoted; Kern uploads no media."))),
-        DataSummaryCard("Where it can go", "Only the official ads-api.x.com REST endpoint. Promoted existing posts are shown to the approved audience through X's advertising delivery.", links=(DataSummaryLink("Ads API account access", "https://docs.x.com/x-ads-api/fundamentals/accessing-ads-accounts"), DataSummaryLink("Campaign API reference", "https://docs.x.com/x-ads-api/campaign-management/reference"), DataSummaryLink("Ads analytics", "https://docs.x.com/x-ads-api/analytics"))),
+        DataSummaryCard("Where it can go", "The official ads-api.x.com REST endpoint and X analytics files on ton.twimg.com. Promoted existing posts are shown to the approved audience through X's advertising delivery.", links=(DataSummaryLink("Ads API account access", "https://docs.x.com/x-ads-api/fundamentals/accessing-ads-accounts"), DataSummaryLink("Campaign API reference", "https://docs.x.com/x-ads-api/campaign-management/reference"), DataSummaryLink("Ads analytics", "https://docs.x.com/x-ads-api/analytics"))),
         DataSummaryCard("What X can do with it", "X authenticates requests, operates/moderates ads, delivers promotions, measures engagement and charges the advertiser's funding instrument under its terms. Read-only access still sends data and consumes rate limits.", links=(DataSummaryLink("X Ads terms", "https://legal.x.com/en/ads-terms.html"), DataSummaryLink("X privacy policy", "https://x.com/en/privacy"))),
         DataSummaryCard("How long it is retained", "Kern retains write-only encrypted configuration until replaced/cleared and audit/approval records under host retention. X retains advertising, billing and account data under its policies; this integration promises no fixed provider deletion deadline.", links=(DataSummaryLink("X privacy policy", "https://x.com/en/privacy"),)),
     )),
-    agent_notes="Start with account, permissions, funding and promotable-user discovery. Ads ids are base-36; post/user ids are decimal. Never infer approval from read access. Do not reissue pending or failed submissions: inspect confirmed ids, get_campaign/get_ad_group and X Ads first. This tool has no auto retry, dedupe, arbitrary endpoint, media upload or creative publishing action. launch_campaign always creates a new campaign, verifies while paused and activates under one exact approval. It cannot resume any existing or partially created campaign. end_campaign pauses delivery and retains reporting, with no Kern resume or permanent deletion. Use numeric follower seed IDs; no handle resolution occurs here. Unsupported delivery setups should be managed in X Ads.",
+    agent_notes="Use get_performance for video milestones and costs, get_reach for unique audience, and start_audience_report then get_audience_report for one segmented breakdown. Missing follows are unknown. Start with account, permissions, funding and promotable-user discovery. Ads ids are base-36; post/user ids are decimal. Never infer approval from read access. Do not reissue pending or failed submissions: inspect confirmed ids, get_campaign/get_ad_group and X Ads first. This tool has no auto retry, dedupe, arbitrary endpoint, media upload or creative publishing action. launch_campaign always creates a new campaign, verifies while paused and activates under one exact approval. It cannot resume any existing or partially created campaign. end_campaign pauses delivery and retains reporting, with no Kern resume or permanent deletion. Use numeric follower seed IDs; no handle resolution occurs here. Unsupported delivery setups should be managed in X Ads.",
 )

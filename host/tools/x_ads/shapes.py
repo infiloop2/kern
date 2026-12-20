@@ -3,9 +3,23 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 
 from host.tools.json_types import JSONObject, JSONValue
 from host.tools.shared import outputs as out
+
+
+def returned_time(value: JSONValue | None) -> str | None:
+    """Compare provider ISO timestamps by instant, without rounding or defaults."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.0{1,9})?(?:Z|[+-][0-9]{2}:?[0-9]{2})", value, re.ASCII):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.microsecond:
+            return None
+        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError):
+        return None
 
 
 def text(row: JSONObject, key: str) -> str:

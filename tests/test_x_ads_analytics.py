@@ -1,0 +1,181 @@
+"""X Ads reporting uses a mock API and bounded in-memory report fixtures."""
+
+import copy
+import gzip
+import json
+import unittest
+from unittest.mock import patch
+
+from host.tools import x_ads
+from host.tools.results import ActionFailed
+from host.tools.x_ads import analytics, api
+from host.tools.x_ads.manifest import MANIFEST
+from test_tools import assert_matches_output_schema
+from test_tools_x_ads import ACCOUNT_ID, AdsProvider, GEO, host_api
+
+WINDOW = {"account_id": ACCOUNT_ID, "campaign_id": "camp1",
+          "start_time": "2026-09-01T00:00:00Z", "end_time": "2026-09-02T00:00:00Z"}
+JOB_ID = "1120829647711653888"
+JOB_PATH = f"/stats/jobs/accounts/{ACCOUNT_ID}"
+URL = f"https://ton.twimg.com/advertiser-api-async-analytics/stats_job_{JOB_ID}.json.gz"
+FILTERS = {**WINDOW, "segmentation_type": "REGIONS", "country": GEO}
+READ = {**FILTERS, "job_id": JOB_ID}
+
+
+class AnalyticsTest(unittest.TestCase):
+    def setUp(self):
+        self.host = host_api()
+        self.provider = AdsProvider()
+        self.enterContext(patch.object(api, "json_request", side_effect=self.provider.json_request))
+        self.download = self.enterContext(patch.object(analytics, "request_bytes"))
+        self.diagnostics = self.enterContext(patch("host.tools.shared.ads_diagnostics.host_errors.emit_record"))
+        self.scope = {
+            "entity": "CAMPAIGN", "entity_ids": ["camp1"], "granularity": "TOTAL", "placement": "ALL_ON_TWITTER",
+            "metric_groups": ["BILLING", "ENGAGEMENT", "VIDEO"], "segmentation_type": "REGIONS", "country": GEO,
+            "start_time": "2026-09-01T00:00:00+00:00", "end_time": WINDOW["end_time"],
+        }
+        self.job = {**self.scope, "id": int(JOB_ID), "id_str": JOB_ID, "account_id": ACCOUNT_ID, "status": "SUCCESS", "url": URL}
+        self.reach = {"data": [{"id": "camp1", "total_audience_reach": 90, "average_frequency": 1.2}]}
+        self.items = [{"segment": {"segment_name": "California", "segment_value": "ca"},
+                       "metrics": {"video_content_starts": [50], "video_views_100": [10], "follows": [0]}}]
+        self.report = {"request": {"params": self.scope}, "data": [{"id": "camp1", "id_data": self.items}]}
+        original = self.provider._respond
+
+        def respond(method, path, params):
+            if path == JOB_PATH:
+                if method == "POST":
+                    return {"data": {**self.job, "status": "PROCESSING", "url": None}}
+                self.assertEqual((method, params), ("GET", {"job_ids": JOB_ID}))
+                return {"data": [self.job], "next_cursor": "123"}
+            if path == f"/stats/accounts/{ACCOUNT_ID}/reach/campaigns":
+                self.assertEqual((method, params), ("GET", {"campaign_ids": "camp1",
+                                 "start_time": WINDOW["start_time"], "end_time": WINDOW["end_time"]}))
+                return self.reach
+            return original(method, path, params)
+
+        self.provider._respond = respond
+
+    def call(self, action, values, *, fail=False):
+        result = x_ads.BUNDLED_TOOL.execute(action, values, self.host)
+        if fail:
+            self.assertIsInstance(result, ActionFailed)
+            self.assertNotIn("private", result.error)
+            return result.error
+        assert_matches_output_schema(self, MANIFEST, action, result)
+        self.assertNotIn("twimg.com", str(result.result))
+        return result.result
+
+    def test_video_and_cost_ratios_from_totals(self):
+        self.provider.metrics.update(video_content_starts=[50], video_views_25=[35], video_views_50=[25],
+                                     video_views_75=[20], video_views_100=[10], video_total_views=[40],
+                                     video_3s100pct_views=[27], video_6s_views=[24], video_15s_views=[15],
+                                     video_cta_clicks=[1], billed_engagements=[39], follows=[2])
+        result = self.call("get_performance", WINDOW)
+        self.assertEqual(result["ratios"], {"view_rate": .4, "completion_rate_per_start": .2,
+                         "follows_per_impression": .02, "cost_per_view": .03125,
+                         "cost_per_completion": .125, "cost_per_follow": .625})
+        for name, series in self.provider.metrics.items():
+            self.assertEqual(result["metrics"][name], str(series[0]) if name == "billed_charge_local_micro" else series[0])
+        self.provider.metrics_by_placement["TREND"] = {"impressions": [50], "video_total_views": [5],
+                                                       "billed_charge_local_micro": [1000000]}
+        ratios = self.call("get_performance", WINDOW)["ratios"]
+        self.assertEqual(ratios["view_rate"], .3)
+        self.assertEqual(ratios["cost_per_view"], .05)
+        self.assertIsNone(ratios["cost_per_follow"])
+        self.assertIsNone(ratios["cost_per_completion"])
+        self.assertEqual(self.provider.writes, [])
+
+    def test_missing_zero_and_bad_milestones(self):
+        self.provider.metrics.update(video_content_starts=[0], video_views_100=[0], follows=[None])
+        self.assertTrue(all(v is None for v in self.call("get_performance", WINDOW)["ratios"].values()))
+        self.provider.metrics["video_views_100"] = ["private"]
+        self.assertIn("video_views_100", self.call("get_performance", WINDOW, fail=True))
+
+    def test_reach_window_and_validation(self):
+        result = self.call("get_reach", WINDOW)
+        self.assertEqual(result, {**WINDOW, **{k: v for k, v in self.reach["data"][0].items() if k != "id"}})
+        for bad in ({"id": "other"}, {"average_frequency": True}, {"total_audience_reach": -1}, {"total_audience_reach": 1.1}):
+            self.reach = {"data": [{"id": "camp1", **bad}]}
+            self.call("get_reach", WINDOW, fail=True)
+        self.reach = {"data": []}
+        self.assertIsNone(self.call("get_reach", WINDOW)["total_audience_reach"])
+
+    def test_submit_once_poll_and_download(self):
+        created = self.call("start_audience_report", FILTERS)
+        self.assertEqual(created["job_id"], JOB_ID)
+        self.assertEqual(self.provider.writes, [("POST", JOB_PATH, {
+            "entity": "CAMPAIGN", "entity_ids": "camp1", "granularity": "TOTAL", "placement": "ALL_ON_TWITTER",
+            "metric_groups": "ENGAGEMENT,BILLING,VIDEO", "start_time": WINDOW["start_time"], "end_time": WINDOW["end_time"],
+            "country": GEO, "segmentation_type": "REGIONS"})])
+        for status in ("PROCESSING", "FAILED", "EXPIRED"):
+            self.job["status"] = status
+            self.assertEqual(self.call("get_audience_report", READ)["segments"], [])
+        self.download.assert_not_called()
+        self.job["status"] = "SUCCESS"
+        self.items.extend({"segment": str(i), "metrics": {}} for i in range(20))
+        self.download.return_value = gzip.compress(json.dumps(self.report).encode())
+        page = self.call("get_audience_report", READ)
+        self.download.assert_called_once_with("GET", URL, max_bytes=2097152, failure_message="X Ads report download failed.")
+        first = page["segments"][0]
+        self.assertEqual((first["segment_name"], first["segment_value"]), ("California", "ca"))
+        self.assertEqual(first["ratios"]["completion_rate_per_start"], .2)
+        self.assertIsNone(first["ratios"]["cost_per_follow"])
+        self.assertEqual(first["metrics"]["follows"], 0)
+        self.assertEqual(page["next_offset"], 20)
+        last = self.call("get_audience_report", {**READ, "offset": 20})
+        self.assertEqual([s["segment_value"] for s in last["segments"]], ["19"])
+        self.assertIsNone(last["next_offset"])
+        self.assertEqual(len(self.provider.writes), 1)
+
+    def test_non_geographic_report_and_no_retry(self):
+        for dimension in ("AGE", "GENDER", "PLATFORMS"):
+            self.job.update(segmentation_type=dimension, country=None)
+            result = self.call("start_audience_report", {**WINDOW, "segmentation_type": dimension})
+            self.assertIsNone(result["country"])
+            self.assertNotIn("country", self.provider.writes[-1][2])
+        self.provider.fail_after = ("POST", JOB_PATH)
+        self.call("start_audience_report", FILTERS, fail=True)
+        self.assertEqual(len(self.provider.writes), 4)
+
+    def test_bad_inputs_before_egress(self):
+        for extra in ({"segmentation_type": "COUNTRIES"}, {"segmentation_type": "AGE"}, {"country": "../"},
+                      {"job_id": "1/2"}, {"offset": True}, {"offset": 1000}, {"url": URL}, {"end_time": WINDOW["start_time"]}):
+            self.call("get_audience_report", {**READ, **extra}, fail=True)
+        self.call("start_audience_report", {**WINDOW, "segmentation_type": "METROS"}, fail=True)
+        self.call("get_reach", {**WINDOW, "end_time": "2026-09-09T00:00:00Z"}, fail=True)
+        self.assertFalse(self.provider.calls)
+
+    def test_wrong_job_or_untrusted_download_location(self):
+        good = self.job
+        for patch_fields in ({"account_id": "wrong"}, {"id_str": "9"}, {"id": 2}, {"entity_ids": ["other"]},
+                             {"country": None}, {"segmentation_type": "AGE"}, {"end_time": WINDOW["start_time"]},
+                             {"url": URL + "?private"}, {"url": URL.replace("ton.twimg.com", "ton.twimg.com.private")},
+                             {"url": URL.replace(JOB_ID, "9")}, {"url": URL.replace("https", "http")}):
+            self.job = {**good, **patch_fields}
+            self.call("get_audience_report", READ, fail=True)
+        self.download.assert_not_called()
+        self.assertNotIn("private", str(self.diagnostics.call_args_list))
+
+    def test_cdn_diagnostics_keep_only_status_and_fixed_operation(self):
+        self.download.side_effect = analytics.WebRequestError("failed", status=403, body=b"private")
+        self.call("get_audience_report", READ, fail=True)
+        context = self.diagnostics.call_args.args[0]["context"]
+        self.assertEqual(context["http_status"], 403)
+        self.assertEqual(context["operation"], "GET X Ads analytics file")
+        self.assertNotIn("private", str(self.diagnostics.call_args_list))
+
+    def test_wrong_file_scope_or_malformed_rows_fail_entire_page(self):
+        for change in ({"account_id": "other"}, {"placement": "TREND"}, {"metric_groups": ["VIDEO"]}, {"entity_ids": ["other"]},
+                       {"granularity": "DAY"}, {"country": "wrong"}):
+            report = copy.deepcopy(self.report)
+            report["request"]["params"].update(change)
+            self.download.return_value = gzip.compress(json.dumps(report).encode())
+            self.call("get_audience_report", READ, fail=True)
+        for row in (self.items[0], {"segment": [], "metrics": {}}, {"segment": "xx", "metrics": {"likes": [1, 2]}}):
+            self.items.append(row)
+            self.download.return_value = gzip.compress(json.dumps(self.report).encode())
+            self.call("get_audience_report", READ, fail=True)
+            self.items.pop()
+        for body in (b"private", gzip.compress(b"private"), gzip.compress(b" " * (8 * 1024 * 1024 + 1))):
+            self.download.return_value = body
+            self.call("get_audience_report", READ, fail=True)

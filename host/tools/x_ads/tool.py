@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 import urllib.parse
 from datetime import datetime, timezone
@@ -17,8 +16,8 @@ from host.tools.results import ActionExecuted, ActionFailed, ActionPendingApprov
 from host.tools.shared.ads_diagnostics import report_ads_failure
 from host.tools.shared.inputs import clip_text, int_field
 from host.tools.x_ads.api import Client, complete_list, object_data, page_data
-from host.tools.x_ads.manifest import LAUNCH, LAUNCH_REQUIRED, MANIFEST, METRICS, OBJECTIVES
-from host.tools.x_ads import shapes as s
+from host.tools.x_ads.manifest import LAUNCH, LAUNCH_REQUIRED, MANIFEST, DIMENSIONS, OBJECTIVES
+from host.tools.x_ads import analytics, shapes as s
 
 ID_RE = re.compile(r"^[a-z0-9]{1,32}$")
 POST_RE = re.compile(r"^[1-9][0-9]{0,24}$")
@@ -60,19 +59,6 @@ def _time(value: JSONValue | None, name: str) -> datetime:
         return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError as exc:
         raise ValueError(f"X Ads {name} is not a valid date.") from exc
-
-
-def _returned_time(value: JSONValue | None) -> str | None:
-    """Compare provider ISO timestamps by instant, without rounding or defaults."""
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.0{1,9})?(?:Z|[+-][0-9]{2}:?[0-9]{2})", value, re.ASCII):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if parsed.tzinfo is None or parsed.microsecond:
-            return None
-        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    except (ValueError, OverflowError):
-        return None
 
 
 def _flight(values: JSONObject, *, future_end: bool) -> None:
@@ -277,7 +263,7 @@ def _configured_state(bundle: JSONObject) -> JSONObject:
     for key in ("bid_amount_local_micro", "audience_expansion"):
         group.setdefault(key, None)
     for key in ("start_time", "end_time"):
-        instant = _returned_time(group.get(key))
+        instant = s.returned_time(group.get(key))
         if instant is not None:
             group[key] = instant
     # X's GET line-item example adds the inherited funding ID omitted by POST.
@@ -426,7 +412,7 @@ def _confirm_settings(row: JSONObject, params: dict[str, str]) -> None:
         elif key.endswith("_local_micro"):
             matches = s.money(row, key) == value
         elif key in ("start_time", "end_time"):
-            matches = _returned_time(actual) == value
+            matches = s.returned_time(actual) == value
         else:
             matches = actual == value
         if not matches:
@@ -491,66 +477,10 @@ def _approval(api: HostAPI, client: Client, action: str, summary: str, payload: 
     return ActionPendingApproval(record.approval_id, record.summary)
 
 
-def _performance_window(values: JSONObject) -> tuple[str, datetime, datetime]:
-    campaign_id = _id(values.get("campaign_id"), "campaign")
+def _performance_window(values: JSONObject) -> None:
     start, end = _time(values.get("start_time"), "start_time"), _time(values.get("end_time"), "end_time")
     if start.minute or start.second or end.minute or end.second or not 0 < (end - start).total_seconds() <= 7 * 86400:
         raise ValueError("Performance needs a whole-hour UTC window greater than zero and at most seven days.")
-    return campaign_id, start, end
-
-
-def _metric_value(raw: JSONObject, key: str, placement: str) -> JSONValue:
-    series = raw.get(key)
-    if series is None:
-        return None
-    if not isinstance(series, list) or len(series) != 1:
-        raise RuntimeError(f"X Ads returned malformed TOTAL metric {key} for {placement}: expected a one-value series or null.")
-    value = series[0]
-    if value is None:
-        return None
-    if key == "billed_charge_local_micro":
-        amount = s.money({key: value}, key)
-        if amount is not None:
-            return amount
-    elif isinstance(value, (int, float)) and not isinstance(value, bool) and (not isinstance(value, float) or math.isfinite(value)) and value >= 0:
-        return value
-    raise RuntimeError(f"X Ads returned an invalid TOTAL metric {key} for {placement}.")
-
-
-def _performance(client: Client, account_id: str, values: JSONObject) -> JSONObject:
-    campaign_id, start, end = _performance_window(values)
-    campaign = _entity(client, f"/accounts/{account_id}/campaigns/{campaign_id}", campaign_id)
-    placement_metrics: list[JSONObject] = []
-    for placement in ("ALL_ON_TWITTER", "SPOTLIGHT", "TREND"):
-        rows, cursor = page_data(client.request("GET", f"/stats/accounts/{account_id}", {
-            "entity": "CAMPAIGN", "entity_ids": campaign_id, "start_time": str(values["start_time"]), "end_time": str(values["end_time"]),
-            "granularity": "TOTAL", "placement": placement, "metric_groups": "ENGAGEMENT,BILLING,VIDEO",
-        }), limit=1)
-        if cursor or len(rows) > 1 or (rows and rows[0].get("id") != campaign_id):
-            raise RuntimeError("X Ads returned metrics for a different campaign.")
-        raw: JSONObject = {}
-        if rows:
-            segments = rows[0].get("id_data")
-            if not isinstance(segments, list) or len(segments) != 1 or not isinstance(segments[0], dict) or segments[0].get("segment") is not None:
-                raise RuntimeError("X Ads returned unexpected segmented metrics.")
-            candidate = segments[0].get("metrics")
-            if not isinstance(candidate, dict):
-                raise RuntimeError("X Ads did not return a metrics object.")
-            raw = candidate
-        metrics: JSONObject = {}
-        for key in (*METRICS, "billed_charge_local_micro"):
-            metrics[key] = _metric_value(raw, key, placement)
-        placement_metrics.append({"placement": placement, "metrics": metrics})
-    totals: JSONObject = {}
-    for key in (*METRICS, "billed_charge_local_micro"):
-        reported = [cast(JSONObject, bucket["metrics"])[key] for bucket in placement_metrics if cast(JSONObject, bucket["metrics"])[key] is not None]
-        if key == "billed_charge_local_micro":
-            totals[key] = str(sum(int(str(value)) for value in reported)) if reported else None
-        else:
-            totals[key] = sum(cast(int | float, value) for value in reported) if reported else None
-            if isinstance(totals[key], float) and not math.isfinite(cast(float, totals[key])):
-                raise RuntimeError(f"X Ads returned an invalid aggregate metric {key}.")
-    return {"campaign_id": campaign_id, "currency": s.text(campaign, "currency"), "start_time": values["start_time"], "end_time": values["end_time"], "metrics": totals, "placement_metrics": cast(list[JSONValue], placement_metrics)}
 
 
 class Writes:
@@ -598,8 +528,21 @@ class XAdsTool:
                         _id(tool_input.get(key), key)
                 if spec.approval == "direct":
                     read_parameters = self._read_parameters(action, tool_input, api)
-                if action == "get_performance":
+                if "start_time" in properties:
                     _performance_window(tool_input)
+                if "segmentation_type" in properties:
+                    dimension = tool_input.get("segmentation_type")
+                    if dimension not in DIMENSIONS:
+                        raise ValueError("Invalid X Ads audience dimension.")
+                    if dimension in ("REGIONS", "METROS"):
+                        _id(tool_input.get("country"), "country")
+                    elif "country" in tool_input:
+                        raise ValueError("Supply country only for REGIONS or METROS.")
+                if action == "get_audience_report":
+                    _id(tool_input.get("job_id"), "job", decimal=True)
+                    offset = tool_input.get("offset", 0)
+                    if type(offset) is not int or not 0 <= offset <= 999:
+                        raise ValueError("X Ads offset must be an integer from 0 to 999.")
         except ValueError as exc:
             return ActionFailed(str(exc))
         try:
@@ -674,8 +617,15 @@ class XAdsTool:
         if action == "get_ad_group":
             bundle = _group_bundle(client, account_id, _id(values.get("line_item_id"), "ad group"))
             return {"ad_group": s.group(cast(JSONObject, bundle["ad_group"])), "targeting": [s.target(cast(JSONObject, row)) for row in cast(list[JSONValue], bundle["targeting"])], "promoted_posts": [s.promoted(cast(JSONObject, row)) for row in cast(list[JSONValue], bundle["promoted_posts"])]}
-        if action == "get_performance":
-            return _performance(client, account_id, values)
+        if action == "get_reach":
+            return analytics.reach(client, account_id, values)
+        if action in ("get_performance", "start_audience_report", "get_audience_report"):
+            campaign_id = str(values["campaign_id"])
+            campaign = _entity(client, f"{prefix}/campaigns/{campaign_id}", campaign_id)
+            currency = s.text(campaign, "currency")
+            if action == "get_performance":
+                return analytics.performance(client, account_id, values, currency)
+            return analytics.audience(client, account_id, values, currency, start=action == "start_audience_report")
         raise ValueError("Unsupported X Ads read action.")
 
     def _propose(self, client: Client, action: str, values: JSONObject, api: HostAPI) -> ActionPendingApproval:

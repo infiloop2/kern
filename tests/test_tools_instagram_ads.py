@@ -1085,12 +1085,74 @@ class InstagramAdsTests(unittest.TestCase):
                         self.assertNotIn('owned_profile', serialized)
                         self.assertNotIn('/reel/owned/', serialized)
 
+    def video_views_approval(self, phase=None, change=None):
+        approval = self.queue(launch_input('VIDEO_VIEWS'))
+
+        def hook(path, fields):
+            rows = self.meta.resources
+            if path == '/act_100/ads':
+                creative = rows[CREATIVE]
+                creative.pop('destination_spec')
+                creative.pop('object_id')
+                creative.pop('effective_status')
+                creative.update(name='Generated Reel label', body=self.meta.media['caption'],
+                                degrees_of_freedom_spec={'creative_features_spec': {
+                                    'text_generation': {'enroll_status': 'OPT_OUT'}}})
+            if change and path == ('/act_100/ads' if phase == 'paused' else '/600'):
+                resource, field, value = change
+                rows[resource][field] = value
+
+        self.meta.write_hook = hook
+        return approval
+
+    def test_video_views_existing_reel_omits_destination_at_both_barriers(self):
+        result = ads.BUNDLED_TOOL.execute_approved(self.video_views_approval(), self.api)
+        self.assertIsInstance(result, ApprovalExecuted, result)
+        writes = self.meta.writes
+        self.assertEqual(writes[0][1]['objective'], 'OUTCOME_ENGAGEMENT')
+        self.assertEqual(writes[1][1]['optimization_goal'], 'THRUPLAY')
+        self.assertEqual(writes[1][1]['destination_type'], 'ON_VIDEO')
+        self.assertEqual(set(writes[2][1]) - {'appsecret_proof'},
+                         {'name', 'object_id', 'instagram_user_id', 'source_instagram_media_id'})
+        self.assertEqual([path for path, _ in writes[4:]], ['/800', '/600', '/500'])
+        self.assertEqual(sum(method == 'GET' and path == '/' + CREATIVE
+                             for method, path, _, _ in self.meta.calls), 2)
+
+    def test_video_views_rejects_unapproved_changes_at_either_barrier(self):
+        url = 'https://unapproved.example/'
+        changes = [
+            (CAMPAIGN, 'objective', 'OUTCOME_TRAFFIC'),
+            (ADSET, 'destination_type', 'WEBSITE'), (ADSET, 'optimization_goal', 'POST_ENGAGEMENT'),
+            (ADSET, 'promoted_object', {'page_id': '999'}), (ADSET, 'lifetime_budget', '2600'),
+            (CREATIVE, 'account_id', '999'), (CREATIVE, 'instagram_user_id', '999'),
+            (CREATIVE, 'source_instagram_media_id', '999'), (CREATIVE, 'object_id', '999'),
+            (CREATIVE, 'body', 'Different caption'), (CREATIVE, 'link_url', url), (CREATIVE, 'object_url', url),
+            (CREATIVE, 'destination_spec', {'website': {'url': url}}), (CREATIVE, 'destination_spec', False),
+            (CREATIVE, 'destination_spec', []), (CREATIVE, 'call_to_action_type', 'LEARN_MORE'),
+            (CREATIVE, 'call_to_action', {'type': 'LEARN_MORE', 'value': {'link': url}}),
+            (CREATIVE, 'object_story_spec', {'video_data': {'link': url}}),
+            (CREATIVE, 'asset_feed_spec', {'link_urls': [url]}),
+            (CREATIVE, 'degrees_of_freedom_spec', {'creative_features_spec': {
+                'text_generation': {'enroll_status': 'OPT_IN'}}}),
+            (CREATIVE, 'degrees_of_freedom_spec', {'creative_features_spec': False}),
+        ]
+        for phase in ('paused', 'active_children'):
+            for change in changes:
+                self.api, self.meta = connected_api(), MetaFixture()
+                with self.subTest(phase=phase, change=change), patch.object(ads, 'json_request', self.meta):
+                    approval = self.video_views_approval(phase, change)
+                    result = ads.BUNDLED_TOOL.execute_approved(approval, self.api)
+                    self.assertIsInstance(result, ActionFailed, result)
+                    self.assertEqual(len(self.meta.writes), 4 if phase == 'paused' else 6)
+                    self.assertEqual(self.meta.resources[CAMPAIGN]['status'], 'PAUSED')
+                    self.assertFalse(any(path == '/500' for path, _ in self.meta.writes))
+
     def test_engagement_defaults_do_not_relax_other_outcomes(self):
         for objective in ('WEBSITE_CLICKS', 'PROFILE_VISITS', 'VIDEO_VIEWS'):
             for phase in ('paused', 'active_children'):
                 for field in ('optimization_sub_event', 'destination_spec'):
-                    if objective == 'PROFILE_VISITS' and field == 'destination_spec':
-                        continue  # Observed omission is covered with exact CTA evidence above.
+                    if objective in ('PROFILE_VISITS', 'VIDEO_VIEWS') and field == 'destination_spec':
+                        continue  # Covered by the goal-specific readback tests.
                     self.api, self.meta = connected_api(), MetaFixture()
                     with self.subTest(objective=objective, phase=phase, field=field), patch.object(ads, 'json_request', self.meta):
                         approval = self.queue(launch_input(objective))
