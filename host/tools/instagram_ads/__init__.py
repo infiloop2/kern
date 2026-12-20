@@ -860,12 +860,24 @@ def _verify(graph: _Graph, proposal: JSONObject, ids: dict[str, str], *, childre
         raise RuntimeError("Creative Page identity differs from approval.")
     if _has_enhancement(creative.get("degrees_of_freedom_spec")):
         raise RuntimeError("Provider enabled a creative enhancement outside the approved original Reel.")
-    # Existing-post ENGAGEMENTS and PROFILE_VISITS creatives omit this unset
-    # field. PROFILE_VISITS still requires the exact approved profile CTA/link
-    # below and INSTAGRAM_PROFILE ad-set destination above at both barriers.
-    # Other outcomes require readback; returned extra configuration is rejected.
-    if "destination_spec" not in creative and value["objective"] not in {"ENGAGEMENTS", "PROFILE_VISITS"}:
-        raise RuntimeError("Meta did not return the requested destination configuration. It cannot be verified before activation.")
+    # Meta can omit the unset field on an existing Reel. For VIDEO_VIEWS
+    # the campaign and ad set above already match OUTCOME_ENGAGEMENT,
+    # THRUPLAY and ON_VIDEO. Accept only the original, unmodified Reel.
+    if "destination_spec" not in creative:
+        if value["objective"] == "VIDEO_VIEWS":
+            if (proposal["destination"] is not None or proposal["call_to_action"] is not None
+                    or adset.get("promoted_object") not in (None, {})
+                    or creative.get("object_story_spec") not in (None, {})
+                    or creative.get("asset_feed_spec") not in (None, {})):
+                raise RuntimeError("Unexpected destination or creative override for on-video delivery.")
+            freedom = _object(creative.get("degrees_of_freedom_spec", {}), "creative enhancements")
+            features = _object(freedom.get("creative_features_spec", {}), "creative features")
+            if set(freedom) - {"creative_features_spec"} or any(
+                feature != {"enroll_status": "OPT_OUT"} for feature in features.values()
+            ):
+                raise RuntimeError("Meta did not confirm disabled creative enhancements for on-video delivery.")
+        elif value["objective"] not in {"ENGAGEMENTS", "PROFILE_VISITS"}:
+            raise RuntimeError("Meta did not return the requested destination configuration. It cannot be verified before activation.")
     if "destination_spec" in creative and creative["destination_spec"] is not None and creative["destination_spec"] != {}:
         raise RuntimeError("Creative has additional destination configuration or optimization outside approval.")
     for key in ("link_url", "object_url"):

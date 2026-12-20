@@ -389,6 +389,14 @@ EXEMPT_FIELDS = {
     ("x_ads", "get_performance", "campaign_id"): TYPED,
     ("x_ads", "get_performance", "start_time"): TYPED,
     ("x_ads", "get_performance", "end_time"): TYPED,
+    **{("x_ads", action, field): TYPED
+       for action in ("get_reach", "start_audience_report", "get_audience_report")
+       for field in ("account_id", "campaign_id", "start_time", "end_time")},
+    **{("x_ads", action, field): TYPED
+       for action in ("start_audience_report", "get_audience_report")
+       for field in ("country", "segmentation_type")},
+    ("x_ads", "get_audience_report", "job_id"): TYPED,
+    ("x_ads", "get_audience_report", "offset"): TYPED,
     **{("x_ads", "launch_campaign", key): TYPED for key in (
         "account_id", "funding_instrument_id", "promotable_user_id", "post_id", "daily_budget_amount_local_micro",
         "total_budget_amount_local_micro", "start_time", "end_time", "objective", "audience_expansion",
@@ -697,6 +705,9 @@ EXEMPT_FIELDS = {
     ("ibkr", "get_trades", "account_id"): TYPED,
     ("ibkr", "get_trades", "days"): TYPED,
     ("instagram", "get_recent_media", "limit"): TYPED,
+    ("instagram", "get_audience_insights", "metric"): TYPED,
+    ("instagram", "get_audience_insights", "breakdown"): TYPED,
+    ("instagram", "get_audience_insights", "timeframe"): TYPED,
     ("instagram", "get_reel_insights", "media_id"): TYPED,
     ("instagram", "get_comments", "media_id"): TYPED,
     ("instagram", "get_comments", "limit"): TYPED,

@@ -1128,7 +1128,7 @@ class XAdsTest(unittest.TestCase):
             self.assertIsNone(MANIFEST.action(action))
         self.assertIsInstance(self.execute("launch_campaign", {"account_id": ACCOUNT_ID, "campaign_id": "camp1", "promotable_user_id": "prom1"}), ActionFailed)
         self.assertEqual(self.provider.writes, [])
-        self.assertEqual(len(MANIFEST.actions), 12)
+        self.assertEqual(len(MANIFEST.actions), 15)
         self.assertEqual({a.id for a in MANIFEST.actions if a.approval == "operator"}, {"launch_campaign", "end_campaign"})
 
     def test_legacy_pending_resume_approval_cannot_activate(self):

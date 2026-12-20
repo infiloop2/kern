@@ -47,7 +47,7 @@ class InstagramReadTests(unittest.TestCase):
         self.assertEqual(tool.manifest.connection, "oauth")
         self.assertEqual(
             [spec.id for spec in tool.manifest.actions],
-            ["get_profile", "get_recent_media", "get_reel_insights", "get_publishing_limit", "get_comments", "get_comment_replies", "reply_to_comment", "get_conversations", "get_messages", "reply_to_conversation", "post_image", "post_carousel", "post_reel"],
+            ["get_profile", "get_recent_media", "get_reel_insights", "get_audience_insights", "get_publishing_limit", "get_comments", "get_comment_replies", "reply_to_comment", "get_conversations", "get_messages", "reply_to_conversation", "post_image", "post_carousel", "post_reel"],
         )
 
     def test_get_profile_maps_fields(self) -> None:
@@ -241,6 +241,129 @@ class InstagramReadTests(unittest.TestCase):
             result = InstagramTool().execute("get_profile", {}, connected_api())
         assert isinstance(result, ActionFailed)
         self.assertTrue(result.reconnect_required)
+
+
+class InstagramAudienceTests(unittest.TestCase):
+    action = "get_audience_insights"
+    query: JSONObject = {"metric": "follower_demographics", "breakdown": "country", "timeframe": "last_30_days"}
+
+    def read(self, response: JSONObject) -> JSONObject:
+        with patch.object(instagram, "json_request", side_effect=[ME_RESPONSE, response]):
+            result = InstagramTool().execute(self.action, self.query, connected_api())
+        assert_matches_output_schema(self, instagram.MANIFEST, self.action, result)
+        assert isinstance(result, ActionExecuted)
+        return result.result
+
+    def test_selected_account_and_exact_graph_parameters_for_each_audience(self) -> None:
+        for metric in ("reached_audience_demographics", "engaged_audience_demographics", "follower_demographics"):
+            windows = ["this_week", "this_month"]
+            if metric == "follower_demographics":
+                windows.extend(["prev_month", "last_14_days", "last_30_days", "last_90_days"])
+            for window in windows:
+                for dimension, label in (("country", "US"), ("age", "25-34"), ("city", "London"), ("gender", "F")):
+                    query = {"metric": metric, "breakdown": dimension, "timeframe": window}
+                    response = {"data": [{"name": metric, "period": "lifetime", "total_value": {
+                        "breakdowns": [{"dimension_keys": ["timeframe", dimension], "results": [
+                            {"dimension_values": [window.upper(), label], "value": 42},
+                        ]}]}}], "paging": {"next": "private-url"}}
+                    with self.subTest(**query), patch.object(instagram, "json_request",
+                                                            side_effect=[ME_RESPONSE, response]) as request:
+                        result = InstagramTool().execute(self.action, query, connected_api())
+                        assert_matches_output_schema(self, instagram.MANIFEST, self.action, result)
+                        assert isinstance(result, ActionExecuted)
+                        profile, insights = request.call_args_list
+                        self.assertIn("/me?", profile.args[1])
+                        self.assertEqual(insights.args[0], "GET")
+                        url = urlsplit(insights.args[1])
+                        self.assertEqual((url.scheme, url.netloc, url.path),
+                                         ("https", "graph.instagram.com", "/v25.0/17841400000000000/insights"))
+                        params = {**query, "period": "lifetime", "metric_type": "total_value"}
+                        self.assertEqual(parse_qs(url.query), {**{k: [v] for k, v in params.items()},
+                                                              "access_token": ["ig-access"]})
+                        self.assertEqual(result.result, {**params, "message": result.result["message"],
+                                                         "account_id": ME_RESPONSE["user_id"],
+                                                         "buckets": [{"label": label, "count": 42}]})
+
+    def test_timeframe_dimension_can_follow_the_label(self) -> None:
+        result = self.read({"data": [{"name": self.query["metric"], "total_value": {"breakdowns": [{
+            "dimension_keys": ["country", "timeframe"],
+            "results": [{"dimension_values": ["US", "LAST_30_DAYS"], "value": 23}],
+        }]}}]})
+        self.assertEqual(result["buckets"], [{"label": "US", "count": 23}])
+
+    def test_missing_and_zero_counts_remain_distinct(self) -> None:
+        result = self.read({"data": [{"name": self.query["metric"], "total_value": {"breakdowns": [{
+            "dimension_keys": ["country"], "results": [
+                {"dimension_values": ["US"], "value": 0},
+                {"dimension_values": ["CA"], "value": None},
+                {"dimension_values": ["GB"]},
+            ]}]}}]})
+        self.assertEqual(result["buckets"], [{"label": "US", "count": 0}, {"label": "CA", "count": None},
+                                             {"label": "GB", "count": None}])
+
+    def test_empty_and_withheld_data_never_invent_buckets(self) -> None:
+        self.assertEqual(self.read({"data": []})["buckets"], [])
+        for total in (None, {}, {"breakdowns": []}, {"breakdowns": [{"dimension_keys": ["country"], "results": []}]}):
+            result = self.read({"data": [{"name": self.query["metric"], "total_value": total}]})
+            self.assertEqual(result["buckets"], [])
+            self.assertIn("unknown", result["message"])
+
+    def test_invalid_inputs_and_unsupported_windows_never_reach_graph(self) -> None:
+        cases = [{**self.query, key: value} for key, value in (
+            ("account_id", "123"), ("media_id", "123"), ("period", "day"), ("since", "yesterday"),
+            ("metric", "reach"), ("breakdown", "city,age"), ("breakdown", ["age"]), ("timeframe", None),
+            ("metric", True), ("timeframe", "last_7_days"), ("breakdown", " country"),
+        )]
+        cases.extend({k: v for k, v in self.query.items() if k != missing} for missing in self.query)
+        cases.extend({**self.query, "metric": metric, "timeframe": window}
+                     for metric in ("engaged_audience_demographics", "reached_audience_demographics")
+                     for window in ("prev_month", "last_7_days", "last_14_days", "last_30_days", "last_90_days"))
+        with patch.object(instagram, "json_request") as request:
+            for query in cases:
+                with self.subTest(query=query):
+                    self.assertIsInstance(InstagramTool().execute(self.action, query, connected_api()), ActionFailed)
+            request.assert_not_called()
+
+    def test_missing_scope_and_account_drift_stop_before_insights(self) -> None:
+        api = connected_api()
+        assert api.credentials.record is not None
+        api.credentials.record["account"]["scopes"] = list(instagram.REQUIRED_IG_SCOPES)
+        with patch.object(instagram, "json_request", return_value={"user_id": "999"}) as request:
+            result = InstagramTool().execute(self.action, self.query, api)
+            assert isinstance(result, ActionFailed)
+            self.assertIn("Reconnect", result.error)
+            request.assert_not_called()
+            drift = InstagramTool().execute(self.action, self.query, connected_api())
+            assert isinstance(drift, ActionFailed)
+            self.assertTrue(drift.reconnect_required)
+            request.assert_called_once()
+
+    def test_malformed_or_mismatched_responses_fail_closed(self) -> None:
+        row = {"name": self.query["metric"], "period": "lifetime"}
+        cases = [{}, {"data": {}}, {"data": [row, row]}, {"data": [{"name": "reach"}]},
+                 {"data": [{**row, "period": "day"}]}, {"data": [{**row, "timeframe": "this_week"}]}]
+        groups = [{"dimension_keys": ["age"], "results": []}, {"dimension_keys": ["country"], "results": {}}]
+        groups.extend({"dimension_keys": ["timeframe", "country"], "results": [
+            {"dimension_values": values, "value": 2}
+        ]} for values in (["LAST_90_DAYS", "US"], ["US"], [None, "US"]))
+        groups.extend({"dimension_keys": ["country"], "results": [{"dimension_values": labels, "value": count}]}
+                      for labels, count in (([], 1), (["US", "CA"], 4), (["US"], True), (["US"], -1), (["US"], "2")))
+        cases.extend({"data": [{**row, "total_value": {"breakdowns": [group]}}]} for group in groups)
+        for response in cases:
+            with self.subTest(response=response), patch.object(instagram, "json_request", side_effect=[ME_RESPONSE, response]):
+                self.assertIsInstance(InstagramTool().execute(self.action, self.query, connected_api()), ActionFailed)
+
+    def test_provider_errors_keep_safe_codes_and_omit_provider_text(self) -> None:
+        for code, message in ((3006, "too few users"), (200, "permission"), (4, "rate limit")):
+            error = WebRequestError("failed", status=400, body=(
+                '{"error":{"code":%d,"message":"ig-access private-url"}}' % code).encode())
+            with (self.subTest(code=code), patch.object(instagram, "json_request", side_effect=[ME_RESPONSE, error]),
+                  self.assertRaises(ProviderWarning) as caught):
+                InstagramTool().execute(self.action, self.query, connected_api())
+            self.assertIn(message, str(caught.exception))
+            self.assertIn(str(code), caught.exception.response_body)
+            self.assertNotIn("ig-access", caught.exception.response_body)
+            self.assertNotIn("private-url", str(caught.exception))
 
 
 class InstagramReelTests(unittest.TestCase):

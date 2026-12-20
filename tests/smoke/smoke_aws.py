@@ -404,6 +404,7 @@ SMOKE_TOOL_CALLS: dict[str, tuple[tuple[str, dict], ...]] = {
     "instagram": (
         ("get_profile", {}),
         ("get_recent_media", {"limit": "1"}),
+        ("get_audience_insights", {"metric": "follower_demographics", "breakdown": "country", "timeframe": "last_30_days"}),
         ("get_reel_insights", {"media_id": "1"}),
         ("get_publishing_limit", {}),
         ("get_comments", {"media_id": "1", "limit": "1"}),
@@ -611,6 +612,9 @@ SMOKE_TOOL_CALLS: dict[str, tuple[tuple[str, dict], ...]] = {
         ("get_campaign", {"account_id": "smoke", "campaign_id": "smoke", "count": 1}),
         ("get_ad_group", {"account_id": "smoke", "line_item_id": "smoke"}),
         ("get_performance", {"account_id": "smoke", "campaign_id": "smoke", "start_time": "2026-09-01T00:00:00Z", "end_time": "2026-09-02T00:00:00Z"}),
+        ("get_reach", {"account_id": "smoke", "campaign_id": "smoke", "start_time": "2026-09-01T00:00:00Z", "end_time": "2026-09-02T00:00:00Z"}),
+        ("start_audience_report", {"account_id": "smoke", "campaign_id": "smoke", "start_time": "2026-09-01T00:00:00Z", "end_time": "2026-09-02T00:00:00Z", "segmentation_type": "AGE"}),
+        ("get_audience_report", {"account_id": "smoke", "campaign_id": "smoke", "start_time": "2026-09-01T00:00:00Z", "end_time": "2026-09-02T00:00:00Z", "segmentation_type": "AGE", "job_id": "1"}),
         ("launch_campaign", {"account_id": "smoke", "funding_instrument_id": "smoke", "promotable_user_id": "smoke", "post_id": "1", "name": "Fresh smoke never creates ads", "daily_budget_amount_local_micro": "10000000", "total_budget_amount_local_micro": "50000000", "start_time": "2030-01-01T00:00:00Z", "end_time": "2030-01-02T00:00:00Z", "targeting": [], "objective": "ENGAGEMENTS", "audience_expansion": "DEFINED"}),
         ("end_campaign", {"account_id": "smoke", "campaign_id": "smoke"}),
     ),
