@@ -822,7 +822,7 @@ def seed_state() -> None:
                 "thread_id": thread_id,
                 "agent_runtime": spec["agent_runtime"],
                 "model": (
-                    "claude-opus-5-5"
+                    "claude-opus-5-6"
                     if spec["agent_runtime"] == "claude_code"
                     else "grok-4.7"
                     if spec["agent_runtime"] in {"grok", "grok-2"}

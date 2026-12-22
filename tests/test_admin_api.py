@@ -62,7 +62,7 @@ DEFAULT_SESSION_OPTIONS = {
     "codex": ("gpt-6.3-astra", "high"),
     "codex-2": ("gpt-6.3-astra", "high"),
     "codex-3": ("gpt-6.3-astra", "high"),
-    "claude_code": ("claude-opus-5-5", "high"),
+    "claude_code": ("claude-opus-5-6", "high"),
     "grok": ("grok-4.7", "high"),
     "grok-2": ("grok-4.7", "high"),
     "hermes": ("deepseek.v3.2", "high"),
@@ -2589,7 +2589,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
 
         invalid = [
             {"model": "gpt-6-luna", "effort": "ultra"},
-            {"model": "claude-opus-5-5", "effort": "high"},
+            {"model": "claude-opus-5-6", "effort": "high"},
             {"model": "gpt-6.3-astra"},
             {"effort": "high"},
             {"model": None, "effort": None},
@@ -2632,7 +2632,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
             for fields in (
                 {"model": "gpt-6.2-sol", "effort": "high"},
                 {"model": "gpt-6.3-astra", "effort": "max"},
-                {"agent_runtime": "claude_code", "model": "claude-opus-5-5", "effort": "high"},
+                {"agent_runtime": "claude_code", "model": "claude-opus-5-6", "effort": "high"},
             ):
                 with self.subTest(fields=fields):
                     status, steered = self.request("POST", path, {**body, "message": "continue", **fields})
@@ -2661,7 +2661,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
     def test_saved_settings_apply_on_next_turn_through_existing_endpoints(self) -> None:
         from host.runtime.workspace import agent_messages, schedules
         from host.runtime.workspace.web_apps import backend as apps
-        old = {"agent_runtime": "claude_code", "model": "claude-opus-5-5", "effort": "high"}
+        old = {"agent_runtime": "claude_code", "model": "claude-opus-5-6", "effort": "high"}
         new = {"agent_runtime": "codex", "model": "gpt-6.2-sol", "effort": "high"}
         save_policy({"network_integrations": {"openai": {"enabled": True}, "claude": {"enabled": True}}}, "2026-06-08T00:00:00Z")
         set_runtime_statuses(codex="active", claude_code="active")
@@ -2776,7 +2776,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                 {
                     "message": "continue here",
                     "agent_runtime": "claude_code",
-                    "model": "claude-opus-5-5",
+                    "model": "claude-opus-5-6",
                     "effort": "max",
                 },
             )
@@ -2785,7 +2785,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         assert config is not None
         self.assertEqual(
             (config["agent_runtime"], config["model"], config["effort"]),
-            ("claude_code", "claude-opus-5-5", "max"),
+            ("claude_code", "claude-opus-5-6", "max"),
         )
         self.assertIsNone(config["provider_session_id"])
         launched_turn, launch_message, provider_session_id = launch.call_args.args
@@ -2815,7 +2815,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         self.assertEqual(change["kind"], "status")
         self.assertEqual(change["phase"], "completed")
         self.assertIn("Codex · gpt-6.3-astra · high", change["detail"])
-        self.assertIn("Claude Code · claude-opus-5-5 · max", change["detail"])
+        self.assertIn("Claude Code · claude-opus-5-6 · max", change["detail"])
         visible_messages = [
             event["payload"]["message"]
             for event in events["events"]
@@ -3135,7 +3135,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         )
         set_runtime_statuses(claude_code="active")
         seed_thread_session(
-            "thread-fable-5-thread", "claude_code", model="claude-opus-5-5",
+            "thread-fable-5-thread", "claude_code", model="claude-opus-5-6",
             effort="high", last_used_at="2026-06-08T00:00:01Z",
         )
         for old_model in ("fable", "claude-fable-5", "claude-fable-5-1"):
@@ -3147,7 +3147,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                 )
             self.assertEqual(error.exception.code, 400)
             self.assertIn("model must be one of", error.exception.read().decode())
-            self.assertEqual(state.thread_session_config("thread-fable-5-thread")["model"], "claude-opus-5-5")
+            self.assertEqual(state.thread_session_config("thread-fable-5-thread")["model"], "claude-opus-5-6")
         with patch.object(orchestrator, "launch_turn"):
             _, switched = self.request(
                 "POST", "/v1/threads/thread-fable-5-thread/messages",
@@ -3374,7 +3374,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                 )
                 state.save_thread_session(
                     cur, "claude_code", f"thread-claude-chat-{n}", f"session_{n}",
-                    f"2026-06-09T{n // 60:02d}:{n % 60:02d}:00Z", "claude-opus-5-5", "high",
+                    f"2026-06-09T{n // 60:02d}:{n % 60:02d}:00Z", "claude-opus-5-6", "high",
                 )
                 # Script schedules use the same stable schedule thread shape,
                 # and their runtime participates in the same bounded map.

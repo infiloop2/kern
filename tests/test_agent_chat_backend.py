@@ -64,7 +64,7 @@ class AgentChatBackendTests(unittest.TestCase):
                         "gpt-6-luna": ["high", "max"],
                     },
                     "claude_code": {
-                        "claude-opus-5-5": ["high", "max", "ultracode"],
+                        "claude-opus-5-6": ["high", "max", "ultracode"],
                         "claude-fable-5-2": ["high", "max", "ultracode"],
                         "claude-sonnet-5-5": ["high", "max", "ultracode"],
                     },
@@ -757,7 +757,7 @@ class AgentChatBackendTests(unittest.TestCase):
                 {
                     "thread_id": "thread-2",
                     "agent_runtime": "claude_code",
-                    "model": "claude-opus-5-5",
+                    "model": "claude-opus-5-6",
                     "effort": "max",
                     "last_used_at": "2026-07-17T09:00:00Z",
                     "status": "idle",

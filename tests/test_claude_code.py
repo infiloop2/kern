@@ -229,7 +229,7 @@ class ClaudeCodeTests(unittest.TestCase):
                 "type": "system",
                 "subtype": "init",
                 "uuid": "init-1",
-                "model": "claude-opus-5-5",
+                "model": "claude-opus-5-6",
                 "cwd": "/workspace",
                 "tools": ["Bash"],
                 "permissionMode": "bypassPermissions",
@@ -971,7 +971,7 @@ print(json.dumps({
                         server,
                         "continue",
                         "deleted-session",
-                        "claude-opus-5-5",
+                        "claude-opus-5-6",
                         "high",
                         lambda _message: None,
                     )
@@ -997,7 +997,7 @@ print(json.dumps({
                     server = claude_code.ClaudeCodeSession([sys.executable, "-u", "-c", script], on_ready=lambda: True)
                     try:
                         with self.assertRaisesRegex(exception, detail) as caught:
-                            server.run("continue", session, "claude-opus-5-5", "high", lambda event: None)
+                            server.run("continue", session, "claude-opus-5-6", "high", lambda event: None)
                         self.assertIs(type(caught.exception), exception)
                     finally:
                         server.close()
@@ -1015,7 +1015,7 @@ print(json.dumps({"type":"result","session_id":"session-1","subtype":"error_duri
             server = claude_code.ClaudeCodeSession([sys.executable, "-u", "-c", script], on_ready=lambda: True)
             try:
                 with self.assertRaises(claude_code.ClaudeCodeError):
-                    claude_code.run_turn(server, "go", None, "claude-opus-5-5", "high", emitted.append)
+                    claude_code.run_turn(server, "go", None, "claude-opus-5-6", "high", emitted.append)
             finally:
                 server.close()
         usage = [event for event in emitted if isinstance(event, dict) and event.get("type") == "token_usage"]
@@ -1156,7 +1156,7 @@ lifecycle(initial, "started")
             def run() -> None:
                 try:
                     result.append(claude_code.run_turn(
-                        server, "initial", None, "claude-opus-5-5", "high", on_message,
+                        server, "initial", None, "claude-opus-5-6", "high", on_message,
                     ))
                 except Exception as exc:
                     errors.append(exc)
@@ -1313,7 +1313,7 @@ result("STEERED")
                 server,
                 "initial",
                 None,
-                "claude-opus-5-5",
+                "claude-opus-5-6",
                 "high",
                 lambda _message: None,
                 finish_turn,
@@ -1351,7 +1351,7 @@ print(json.dumps({
                         server,
                         "initial",
                         None,
-                        "claude-opus-5-5",
+                        "claude-opus-5-6",
                         "high",
                         lambda _message: None,
                     )
@@ -1386,7 +1386,7 @@ print(json.dumps({
                     server,
                     "initial",
                     None,
-                    "claude-opus-5-5",
+                    "claude-opus-5-6",
                     "high",
                     lambda _message: None,
                 )
@@ -1435,7 +1435,7 @@ time.sleep(30)
                             server,
                             "initial",
                             None,
-                            "claude-opus-5-5",
+                            "claude-opus-5-6",
                             "high",
                             lambda _message: received.set(),
                         )
@@ -1491,7 +1491,7 @@ print(json.dumps({
                     server,
                     "initial",
                     None,
-                    "claude-opus-5-5",
+                    "claude-opus-5-6",
                     "high",
                     lambda _message: None,
                 )
@@ -1527,7 +1527,7 @@ print(json.dumps({
                     server,
                     "initial",
                     None,
-                    "claude-opus-5-5",
+                    "claude-opus-5-6",
                     "high",
                     lambda _message: None,
                 )
@@ -1617,7 +1617,7 @@ print(json.dumps({
                     self.addCleanup(session.close)
                     with patch("host.runtime.core.state.read_claude_web_search", return_value=web_search):
                         claude_code.run_turn(
-                            session, "initial", None, "claude-opus-5-5", "high",
+                            session, "initial", None, "claude-opus-5-6", "high",
                             lambda _message: None,
                         )
                     argv = json.loads(argv_path.read_text())
@@ -1669,7 +1669,7 @@ print(json.dumps({
                     server,
                     "initial",
                     None,
-                    "claude-opus-5-5",
+                    "claude-opus-5-6",
                     "high",
                     lambda _message: None,
                 )

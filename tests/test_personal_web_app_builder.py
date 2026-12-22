@@ -90,7 +90,7 @@ class AgenticWebAppContractTests(unittest.TestCase):
 
     def test_app_default_prefers_an_active_runtime_and_named_model(self) -> None:
         expected_models = {
-            "claude_code": "claude-opus-5-5",
+            "claude_code": "claude-opus-5-6",
             "grok": "grok-4.7",
             "hermes": "us.moonshotai.kimi-k3.1",
         }
@@ -204,7 +204,7 @@ class AgenticWebAppContractTests(unittest.TestCase):
         self.assertIn("selectedAgentSettings = response.app.agent_settings;", source)
         self.assertIn("runtimeRunnable(savedSettings.agent_runtime)", source)
         self.assertIn('codex: "gpt-6.2-sol"', source)
-        self.assertIn('claude_code: "claude-opus-5-5"', source)
+        self.assertIn('claude_code: "claude-opus-5-6"', source)
         self.assertIn('hermes: "us.moonshotai.kimi-k3.1"', source)
         self.assertIn("await agentSettingsSaveQueue", source)
         send_message = source.split("async function sendMessage", 1)[1].split(

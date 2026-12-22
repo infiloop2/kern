@@ -172,7 +172,7 @@ class SessionOptionsTests(unittest.TestCase):
                 "codex": "gpt-6.2-sol",
                 "codex-2": "gpt-6.2-sol",
                 "codex-3": "gpt-6.2-sol",
-                "claude_code": "claude-opus-5-5",
+                "claude_code": "claude-opus-5-6",
                 "grok": "grok-4.7",
                 "grok-2": "grok-4.7",
                 "hermes": "us.moonshotai.kimi-k3.1",
@@ -203,7 +203,7 @@ class SessionOptionsTests(unittest.TestCase):
                     "gpt-6-luna": ("high", "max"),
                 },
                 "claude_code": {
-                    "claude-opus-5-5": ("high", "max", "ultracode"),
+                    "claude-opus-5-6": ("high", "max", "ultracode"),
                     "claude-fable-5-2": ("high", "max", "ultracode"),
                     "claude-sonnet-5-5": ("high", "max", "ultracode"),
                 },
@@ -277,7 +277,7 @@ class SessionOptionsTests(unittest.TestCase):
                     self.assertIsNotNone(
                         session_config_error(runtime, "gpt-6-luna", effort, allow_script=True)
                     )
-        self.assertIsNotNone(session_config_error("codex", "claude-opus-5-5", "high"))
+        self.assertIsNotNone(session_config_error("codex", "claude-opus-5-6", "high"))
         self.assertIsNotNone(session_config_error("claude_code", "claude-fable-5-2", "ultra"))
         self.assertIsNotNone(session_config_error("unsupported", "deepseek.v3.2", "max"))
         self.assertIsNone(session_config_error("hermes", "deepseek.v3.2", "high"))
@@ -296,7 +296,10 @@ class SessionOptionsTests(unittest.TestCase):
     def test_rejects_the_superseded_claude_code_models(self) -> None:
         # Aliases and earlier exact ids remain readable from recorded sessions,
         # but cannot start a thread or run new work on one.
-        for model in ("opus", "fable", "sonnet", "claude-fable-5", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5"):
+        for model in (
+            "opus", "fable", "sonnet", "claude-fable-5", "claude-fable-5-1",
+            "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5",
+        ):
             self.assertIsNotNone(session_config_error("claude_code", model, "high"))
 
     def test_recorded_config_accepts_any_model_and_checks_only_the_shape(self) -> None:
@@ -314,7 +317,7 @@ class SessionOptionsTests(unittest.TestCase):
         )
         for payload in (
             {},
-            {"agent_runtime": "claude_code", "model": "claude-opus-5-5"},
+            {"agent_runtime": "claude_code", "model": "claude-opus-5-6"},
             {"agent_runtime": "claude_code", "model": "", "effort": "high"},
             {"agent_runtime": "claude_code", "model": 5, "effort": "high"},
         ):

@@ -20,7 +20,7 @@ can break when a harness package is upgraded.
 | Harness | Package | Pinned version | Runtime id | Adapter |
 | --- | --- | --- | --- | --- |
 | Codex | `@openai/codex` | `0.177.1` | `codex`, `codex-2`, `codex-3` | `host/runtime/agent_runtime/codex_app_server.py` |
-| Claude Code | `@anthropic-ai/claude-code` | `2.1.322` | `claude_code` | `host/runtime/agent_runtime/claude_code.py` |
+| Claude Code | `@anthropic-ai/claude-code` | `2.1.354` | `claude_code` | `host/runtime/agent_runtime/claude_code.py` |
 | Grok Build | `@xai-official/grok` | `1.0.70` | `grok`, `grok-2` | `host/runtime/agent_runtime/grok_agent.py` |
 | Hermes | `hermes-agent[bedrock,mcp]` | `0.19.0` | `hermes` | `host/runtime/agent_runtime/hermes_agent.py` |
 
@@ -269,18 +269,16 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 ```
 
 Kern passes the session selection on every new and resumed process.
-Claude Code `2.1.322` accepts the exposed model ids `claude-opus-5-5`,
+Claude Code `2.1.354` accepts the exposed model ids `claude-opus-5-6`,
 `claude-fable-5-2`, and `claude-sonnet-5-5`; it also accepts `high`, `max`, and the
 session-only `ultracode` effort. `ultracode` combines xhigh effort with dynamic
 workflow orchestration, so an older CLI that silently ignores that value is not
 compatible. The catalog names exact model ids rather than the CLI's
 unversioned aliases (`opus`, `fable`, `sonnet`): an alias re-points to a new
 model generation on a CLI upgrade, which would move existing threads across
-generations without the operator choosing it. Threads created while the catalog
-offered aliases keep their stored alias and stay readable. They cannot resume
-that superseded configuration, but an idle thread can switch to a complete
-currently offered runtime/model/effort triple and hand its retained transcript
-to a fresh provider session.
+generations without the operator choosing it. Opus 5.6 requires access on the signed-in
+Claude account. Enterprise administrators may need to enable it first.
+Kern passes the saved effort explicitly even when the CLI default differs.
 
 The stream adapter consumes the documented assistant content blocks rather
 than reducing each record to text: `thinking` becomes reasoning activity,
@@ -555,7 +553,7 @@ Claude usage is read with:
 claude -p "/usage" --output-format json
 ```
 
-On pinned Claude Code `2.1.322`, the command returns a JSON object whose
+Kern expects the command to return a JSON object whose
 `result` string contains lines like:
 
 ```text

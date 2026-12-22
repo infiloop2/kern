@@ -176,62 +176,8 @@ def _job_identity(job: JSONObject, account_id: str, expected: JSONValue = None) 
     return ids[0], status
 
 
-_REPORT_ORIGIN = "https://ton.twimg.com/"
-# The API example uses advertiser-api-async-analytics. Live report jobs
-# need not use that literal directory. Restrict the namespace and each
-# component independently, without resolving redirects or decoding a path.
-_REPORT_ROOTS = {"ads", "advertiser", "advertisers", "analytics", "stats", "reports", "reporting"}
-_REPORT_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
-# Match raw ASCII without decoding or rebuilding a signed query. Values may
-# contain base64 padding or percent escapes. Never accept paths in a key.
-_QUERY_PAIR = re.compile(r"([A-Za-z0-9_.~-]{1,64})=(?:[A-Za-z0-9._~+/=-]|%[0-9a-fA-F]{2})+")
-
-
-def _directory_issue(folders: list[str]) -> str | None:
-    if not folders:
-        return "missing report directory"
-    if len(folders) > 8:
-        return "too many nested directories"
-    if any(not _REPORT_COMPONENT.fullmatch(folder) for folder in folders):
-        return "invalid nested or encoded path"
-    # Require a complete leading namespace token, never a substring of
-    # an unrelated directory. Only allow literal ASCII path components.
-    root = re.split("[-_]", folders[0], maxsplit=1)[0]
-    if root not in _REPORT_ROOTS:
-        return "unexpected report directory"
-    return None
-
-
-def _filename_issue(job_id: str, filename: str) -> str | None:
-    if "%" in filename:
-        return "encoded path"
-    if not filename.endswith(".json.gz"):
-        return "unexpected file extension"
-    # Match a whole decimal identifier, never an ID substring or a query
-    # parameter. X can repeat the stats_job label or use the job ID alone.
-    match = re.fullmatch(r"(?:stats[_-]job[_-])?([1-9][0-9]{0,24})(?:[._-][A-Za-z0-9_-]{1,128})?\.json\.gz", filename)
-    if not match:
-        return "unexpected filename structure"
-    if match[1] != job_id:
-        return "filename job id mismatch"
-    return None
-
-
-def _query_issue(query: str) -> str | None:
-    pairs = query.split("&")
-    if len(pairs) > 24:
-        return "too many query fields"
-    seen: set[str] = set()
-    for pair in pairs:
-        field = _QUERY_PAIR.fullmatch(pair)
-        if not field or field[1].lower() in seen:
-            return "malformed or duplicate query field"
-        seen.add(field[1].lower())
-    return None
-
-
-def _location_issue(job_id: str, url: JSONValue) -> str | None:
-    """Check the provider URL before egress. Only fixed labels may leave here."""
+def _location_issue(url: JSONValue) -> str | None:
+    """Validate the destination. X owns the entire path and signed query."""
     if url is None or url == "":
         return "missing URL"
     if not isinstance(url, str):
@@ -242,19 +188,13 @@ def _location_issue(job_id: str, url: JSONValue) -> str | None:
         return "fragment or backslash"
     if not url.startswith("https://"):
         return "HTTPS required"
-    if not url.startswith(_REPORT_ORIGIN):
+    if not url.startswith("https://ton.twimg.com/"):
         return "unapproved CDN authority"
-    path, delimiter, query = url[len(_REPORT_ORIGIN):].partition("?")
-    *folders, filename = path.split("/")
-    # Report independent failures together, using only fixed labels. Do
-    # not expose any part of a possibly signed provider URL.
-    issues = (_directory_issue(folders), _filename_issue(job_id, filename),
-              _query_issue(query) if delimiter else None)
-    return ", ".join(issue for issue in issues if issue) or None
+    return None
 
 
-def _download(job_id: str, url: JSONValue) -> JSONObject:
-    issue = _location_issue(job_id, url)
+def _download(url: JSONValue) -> JSONObject:
+    issue = _location_issue(url)
     if issue:
         raise RuntimeError(f"X Ads rejected the report location before download ({issue}).")
     # Only a signed API response can supply this location. Use the shared
@@ -303,11 +243,22 @@ def _label(value: JSONValue) -> str | None:
     return value
 
 
-def _segments(report: JSONObject, params: dict[str, str], account_id: str) -> list[JSONValue]:
+def _segments(report: JSONObject, params: dict[str, str], account_id: str, job_id: str) -> list[JSONValue]:
     request = report.get("request")
-    scope = request.get("params") if isinstance(request, dict) else None
-    if not isinstance(scope, dict) or scope.get("account_id", account_id) != account_id:
+    if not isinstance(request, dict) or not isinstance(request.get("params"), dict):
         raise RuntimeError("X Ads did not identify the report scope.")
+    scope = cast(JSONObject, request["params"])
+    # These echoes are optional in X's report format. Reject any explicit
+    # conflict before reading even the first segment.
+    for metadata in (report, request, scope):
+        if metadata.get("account_id", account_id) != account_id:
+            raise RuntimeError("X Ads downloaded report account_id mismatch.")
+        for key in ("job_id", "job_id_str"):
+            value = metadata.get(key, job_id)
+            if type(value) is int:
+                value = str(value)
+            if value != job_id:
+                raise RuntimeError("X Ads downloaded report job_id mismatch.")
     differences = _scope_differences(scope, params)
     if differences:
         raise RuntimeError("X Ads downloaded report mismatch in " + ", ".join(differences) + ".")
@@ -357,7 +308,7 @@ def find_reports(client: Client, account_id: str, values: JSONObject, page: dict
         job_id, status = _job_identity(job, account_id)
         matches.append({"job_id": job_id, "status": status, "created_at": s.returned_time(job.get("created_at")),
                         "expires_at": s.returned_time(job.get("expires_at")),
-                        "location_issue": _location_issue(job_id, job.get("url")) if status == "SUCCESS" else None})
+                        "location_issue": _location_issue(job.get("url")) if status == "SUCCESS" else None})
     return {"reports": matches, "next_cursor": cursor}
 
 
@@ -381,5 +332,8 @@ def audience(client: Client, account_id: str, values: JSONObject, currency: str,
     if start:
         return result
     offset = cast(int, result.pop("offset", 0))
-    items = _segments(_download(job_id, job.get("url")), params, account_id) if status == "SUCCESS" else []
+    items: list[JSONValue] = []
+    if status == "SUCCESS":
+        report = _download(job.get("url"))
+        items = _segments(report, params, account_id, job_id)
     return {**result, "segments": items[offset:offset + 20], "next_offset": offset + 20 if offset + 20 < len(items) else None}

@@ -856,7 +856,7 @@ const NEW_AGENT_MODELS = Object.freeze({
   codex: "gpt-6.3-astra",
   "codex-2": "gpt-6.3-astra",
   "codex-3": "gpt-6.3-astra",
-  claude_code: "claude-opus-5-5",
+  claude_code: "claude-opus-5-6",
   grok: "grok-4.7",
   "grok-2": "grok-4.7",
   hermes: "us.moonshotai.kimi-k3.1",

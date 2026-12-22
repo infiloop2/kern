@@ -203,7 +203,7 @@ def desktop_smoke(page: Any) -> None:
         f"#chat-nav-items [data-action='open-chat'][data-item-id='{WEBSITE_THREAD_ID}']"
     )
     expect(website_nav.locator(".workspace-nav-meta")).to_have_text(
-        "Claude Code · claude-opus-5-5 · high"
+        "Claude Code · claude-opus-5-6 · high"
     )
     thread_nav = page.locator(
         "#chat-nav-items [data-action='open-chat'][data-item-id='thread-1']"
@@ -323,14 +323,15 @@ def desktop_smoke(page: Any) -> None:
     ).to_have_text("Codex")
     fable = frame.locator("#new-task-model option[value='claude-fable-5-2']")
     expect(fable).to_have_text("Fable 5.2")
-    expect(frame.locator("#new-task-model option[value='claude-opus-5-5']")).to_have_text("Opus 5.5")
+    expect(frame.locator("#new-task-model option[value='claude-opus-5-6']")).to_have_text("Opus 5.6")
     expect(frame.locator("#new-task-model option[value='claude-opus-5']")).to_have_count(0)
+    expect(frame.locator("#new-task-model option[value='claude-opus-5-5']")).to_have_count(0)
     frame.locator("#new-task-model").select_option("claude-fable-5-2")
     expect(frame.locator("#session-change-warning")).to_be_visible()
     expect(frame.locator("#session-change-warning")).to_contain_text(
         "provider cache reads will be invalidated"
     )
-    frame.locator("#new-task-model").select_option("claude-opus-5-5")
+    frame.locator("#new-task-model").select_option("claude-opus-5-6")
     expect(frame.locator("#session-change-warning")).to_be_hidden()
     frame.get_by_role("button", name="Rename thread", exact=True).click()
     expect(frame.get_by_role("dialog", name="Rename thread")).to_be_visible()
@@ -632,7 +633,7 @@ def desktop_smoke(page: Any) -> None:
     expect(frame.locator("#new-task-effort")).to_have_value("high-fast")
     # A new thread uses the named default for its runtime.
     frame.locator("#new-task-runtime").select_option("claude_code")
-    expect(frame.locator("#new-task-model")).to_have_value("claude-opus-5-5")
+    expect(frame.locator("#new-task-model")).to_have_value("claude-opus-5-6")
     expect(frame.locator("#new-task-effort")).to_have_value("high")
     _open_host_thread(page, generated_thread)
     _assert_single_scroll(page, frame, "Chat workspace (desktop)")

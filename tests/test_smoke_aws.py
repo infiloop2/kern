@@ -755,7 +755,7 @@ class ThreadTurnHelperTests(unittest.TestCase):
             {
                 "message": "hello",
                 "agent_runtime": "claude_code",
-                "model": "claude-opus-5-5",
+                "model": "claude-opus-5-6",
                 "effort": "high",
             },
         )
