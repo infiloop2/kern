@@ -271,6 +271,48 @@ class MigrateRunnerTests(unittest.TestCase):
                             (runtime, f"new-{runtime}-{model}-{effort}", model, effort),
                         )
 
+    def test_opus_5_6_migrates_saved_settings_and_pending_recovery(self) -> None:
+        migrate.up(target=106, quiet=True)
+        with db.transaction() as cur:
+            cur.execute(
+                "INSERT INTO thread_sessions (thread_id, agent_runtime, model, effort, provider_session_id)"
+                " VALUES ('thread-1', 'claude_code', 'claude-opus-5-5', 'ultracode', 'old-session'),"
+                " ('thread-2', 'claude_code', 'claude-sonnet-5-5', 'high', 'keep-session')"
+            )
+            cur.execute(
+                "INSERT INTO thread_recovery (thread_id, attempts, retry_id, retry_kind, error_message,"
+                " due_at, source_runtime, source_model, source_effort, source_run_number, target_runtime)"
+                " VALUES ('thread-1', 1, gen_random_uuid(), 'restart', 'Interrupted', now(),"
+                " 'claude_code', 'claude-opus-5-5', 'ultracode', 1, 'claude_code')"
+            )
+            cur.execute(
+                "INSERT INTO web_apps (app_id, name, revision, agent_runtime, agent_model,"
+                " agent_effort, created_at, updated_at)"
+                " VALUES ('app-1', 'Opus app', 7, 'claude_code', 'claude-opus-5-5', 'high', 'now', 'now')"
+            )
+            cur.execute(
+                "INSERT INTO schedules (id, thread_id, name, triggers, agent_runtime, model, effort,"
+                " next_run_at, created_at, updated_at)"
+                " VALUES (1, 'schedule-1', 'Paused', '[]'::jsonb, 'claude_code', 'claude-opus-5-5',"
+                " 'max', NULL, 'now', 'now')"
+            )
+        self.assertEqual(migrate.up(target=107, quiet=True), [107])
+        with db.transaction() as cur:
+            cur.execute("SELECT model, effort, provider_session_id FROM thread_sessions ORDER BY thread_id")
+            self.assertEqual(cur.fetchall(), [
+                ("claude-opus-5-6", "ultracode", None),
+                ("claude-sonnet-5-5", "high", "keep-session"),
+            ])
+            cur.execute("SELECT source_model, source_effort, attempts FROM thread_recovery")
+            self.assertEqual(cur.fetchone(), ("claude-opus-5-6", "ultracode", 1))
+            cur.execute("SELECT agent_model, agent_effort, revision FROM web_apps")
+            self.assertEqual(cur.fetchone(), ("claude-opus-5-6", "high", 7))
+            cur.execute("SELECT model, effort, triggers, next_run_at FROM schedules")
+            self.assertEqual(cur.fetchone(), ("claude-opus-5-6", "max", [], None))
+        with self.assertRaises(Exception):
+            with db.transaction() as cur:
+                cur.execute("UPDATE thread_sessions SET model = 'claude-opus-5-5' WHERE thread_id = 'thread-1'")
+
     def test_latest_model_migration_preserves_settings_and_history(self) -> None:
         from host.session_options import SESSION_OPTIONS
 

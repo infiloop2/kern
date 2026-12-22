@@ -6,7 +6,7 @@ from host.runtime.admin_api import threads
 from host.runtime.agent_runtime import orchestrator
 from host.runtime.workspace.web_apps import backend as apps
 
-OLD = {"agent_runtime": "claude_code", "model": "claude-opus-5-5", "effort": "high"}
+OLD = {"agent_runtime": "claude_code", "model": "claude-opus-5-6", "effort": "high"}
 NEW = {"agent_runtime": "codex", "model": "gpt-6.2-sol", "effort": "high"}
 
 

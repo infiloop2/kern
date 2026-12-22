@@ -476,7 +476,7 @@ class StateStorageTests(unittest.TestCase):
                 cur,
                 "chat",
                 "claude_code",
-                "claude-opus-5-5",
+                "claude-opus-5-6",
                 "max",
                 "2026-06-08T00:00:09Z",
             )
@@ -484,7 +484,7 @@ class StateStorageTests(unittest.TestCase):
         config = state.thread_session_config("chat")
         assert config is not None
         self.assertEqual(config["agent_runtime"], "claude_code")
-        self.assertEqual(config["model"], "claude-opus-5-5")
+        self.assertEqual(config["model"], "claude-opus-5-6")
         self.assertEqual(config["effort"], "max")
         self.assertIsNone(config["provider_session_id"])
         self.assertEqual(config["last_used_at"], "2026-06-08T00:00:09Z")

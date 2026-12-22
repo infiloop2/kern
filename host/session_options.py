@@ -89,7 +89,7 @@ INTERACTIVE_SESSION_OPTIONS: dict[str, dict[str, tuple[str, ...]]] = {
     # catalog names the exact model instead, so the CLI pin never decides which
     # model a thread runs.
     "claude_code": {
-        "claude-opus-5-5": ("high", "max", "ultracode"),
+        "claude-opus-5-6": ("high", "max", "ultracode"),
         "claude-fable-5-2": ("high", "max", "ultracode"),
         "claude-sonnet-5-5": ("high", "max", "ultracode"),
     },
@@ -117,7 +117,7 @@ DEFAULT_INTERACTIVE_MODELS: dict[str, str] = {
     "codex": "gpt-6.2-sol",
     "codex-2": "gpt-6.2-sol",
     "codex-3": "gpt-6.2-sol",
-    "claude_code": "claude-opus-5-5",
+    "claude_code": "claude-opus-5-6",
     "grok": "grok-4.7",
     "grok-2": "grok-4.7",
     "hermes": "us.moonshotai.kimi-k3.1",

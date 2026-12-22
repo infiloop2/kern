@@ -146,8 +146,8 @@ const runtimeLabel = runtime => ({
 const optionLabel = value => value.split(/[-_]/).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 // Claude Code model ids carry the provider prefix ("claude-sonnet-5-5"); the
 // runtime name already says Claude Code, so the pill reads "Sonnet 5.5". A model
-// point release uses two numeric id segments, rendered as "Opus 5.5" rather
-// than the generic option label's "Opus 5 5".
+// point release uses two numeric id segments, rendered as "Opus 5.6" rather
+// than the generic option label's "Opus 5 6".
 const modelLabel = (runtime, value) => {
   if (runtime === "codex" || runtime === "codex-2" || runtime === "codex-3") return value;
   const model = String(value).replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, "-$1.$2");

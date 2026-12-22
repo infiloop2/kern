@@ -55,7 +55,7 @@ from host.runtime.core.state import (
 # The default (model, effort) per runtime for seeded threads and turns.
 DEFAULT_SESSION = {
     "codex": ("gpt-6.3-astra", "high"),
-    "claude_code": ("claude-opus-5-5", "high"),
+    "claude_code": ("claude-opus-5-6", "high"),
     "grok": ("grok-4.7", "high"),
     "hermes": ("qwen.qwen3-coder-next", "high"),
     "script": ("bash", "fixed"),
@@ -1743,7 +1743,7 @@ class OrchestratorTests(unittest.TestCase):
                 "thread-stale-claude",
                 "deleted-session",
                 state.utc_now(),
-                "claude-opus-5-5",
+                "claude-opus-5-6",
                 "high",
             )
             state.append_agent_event(

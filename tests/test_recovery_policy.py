@@ -33,11 +33,11 @@ class RecoveryPolicyTests(unittest.TestCase):
     def test_fable_window_only_applies_to_fable_model(self):
         usage = {"current_session_used_percent": 99, "weekly_used_percent": 20,
                  "fable_weekly_used_percent": 100, "fable_weekly_resets_at": 5000}
-        self.assertFalse(self.snapshot("claude_code", usage, "claude-opus-5-5").exhausted)
+        self.assertFalse(self.snapshot("claude_code", usage, "claude-opus-5-6").exhausted)
         self.assertEqual(self.snapshot("claude_code", usage, "claude-fable-5-2").reset(1000), 5060)
         del usage["fable_weekly_used_percent"]
         self.assertIsNone(self.snapshot("claude_code", usage, "claude-fable-5-2"))
-        self.assertIsNotNone(self.snapshot("claude_code", usage, "claude-opus-5-5"))
+        self.assertIsNotNone(self.snapshot("claude_code", usage, "claude-opus-5-6"))
 
     def test_wait_until_every_exhausted_window_resets(self):
         usage = {"current_session_used_percent": 100, "current_session_resets_at": 1200,
