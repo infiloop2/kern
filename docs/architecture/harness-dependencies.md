@@ -468,10 +468,12 @@ Login starts with:
 claude auth login --claudeai
 ```
 
-The login command must print a line matching:
+Kern expects an HTTPS URL after the browser prompt, either on the same line
+or on the next line as in Claude Code 2.1.354.
 
 ```text
-If the browser didn't open, visit: <https-url>
+If the browser didn't open, visit:
+<https-url>
 ```
 
 Kern returns that URL to the admin UI, then later writes the browser code
