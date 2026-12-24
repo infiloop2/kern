@@ -862,21 +862,22 @@ time.sleep(120)
             claude_code.DEFAULT_COMMAND = original_command
             claude_code.DEFAULT_ACCOUNT_COMMAND = original_account
 
-    def test_login_process_extracts_login_url(self) -> None:
+    def test_login_process_extracts_login_url_on_next_line(self) -> None:
         script = (
-            "import sys, time; "
+            "import sys; "
             "print('Opening browser to sign in...'); "
-            "print('If the browser didn\\'t open, visit: https://claude.com/cai/oauth/authorize?code=true'); "
+            "print('If the browser didn\\'t open, visit:'); "
+            "print('https://claude.ai/oauth/authorize?code=true'); "
             "sys.stdout.flush(); "
-            "time.sleep(1)"
+            "sys.stdin.readline()"
         )
-        process = claude_code.ClaudeLoginProcess([sys.executable, "-u", "-c", script, "--"])
+        process = claude_code.ClaudeLoginProcess([sys.executable, "-u", "-c", script, "--"], start_timeout=2)
         original_cwd = claude_code.AGENT_CWD
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 claude_code.AGENT_CWD = tmp
                 login = process.start()
-                self.assertEqual(login.login_url, "https://claude.com/cai/oauth/authorize?code=true")
+                self.assertEqual(login.login_url, "https://claude.ai/oauth/authorize?code=true")
         finally:
             claude_code.AGENT_CWD = original_cwd
             process.close()

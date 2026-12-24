@@ -58,7 +58,7 @@ PROCESS_EXIT_TIMEOUT_SECONDS = 3
 # command_lifecycle frames keyed by the uuid Kern stamped on it. The reader
 # forwards each non-queued state as this in-order start marker.
 COMMAND_STARTED_MESSAGE_TYPE = "_kern_command_started"
-LOGIN_URL_RE = re.compile(r"If the browser didn't open, visit: (https://\S+)")
+LOGIN_URL_RE = re.compile(r"If the browser didn't open, visit:\s+(https://\S+)")
 # Usage lines are parsed one window per line: a window header, a percent, and
 # an optional reset time. Each piece is matched independently so one odd line
 # (or a missing reset) degrades to a partial snapshot instead of no snapshot.
