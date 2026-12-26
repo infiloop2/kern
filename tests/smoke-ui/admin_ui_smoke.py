@@ -785,6 +785,28 @@ def session_activity_smoke(page) -> None:
         page.evaluate("() => { Date.now = window.__kernRealDateNow; delete window.__kernRealDateNow; }")
 
 
+def github_override_smoke(page) -> None:
+    from playwright.sync_api import expect
+
+    scope = page.locator("#github-credential-scope")
+    status = page.locator("#github-credential-status")
+    scope.select_option("infiloop2/kern")
+    expect(status).to_contain_text("Uses the default")
+    expect(page.locator("#github-app-id")).to_have_value("")
+    page.locator("#github-credential-mode").select_option("pat")
+    page.locator("#github-token").fill("github_pat_scoped")
+    page.get_by_role("button", name="Set credential").click()
+    expect(status).to_contain_text("Configured: fine-grained token")
+    expect(page.locator("#github-token")).to_have_value("")
+    scope.select_option("")
+    expect(status).to_contain_text("GitHub App 12345")
+    scope.select_option("infiloop2/kern")
+    page.get_by_role("button", name="Clear credential").click()
+    expect(status).to_contain_text("Uses the default")
+    scope.select_option("")
+    expect(status).to_contain_text("GitHub App 12345")
+
+
 def open_home_integration(page, guide_id: str) -> None:
     """Return to Home when needed and open one integration card."""
     from playwright.sync_api import expect
@@ -1989,6 +2011,7 @@ def desktop_smoke(page, url: str) -> None:
     expect(github_message).to_contain_text("GitHub credential stored")
     expect(page.locator("#github-credential-status")).to_contain_text("Configured: GitHub App 12345, installation 67890")
     expect(page.locator("#github-credential-clear")).to_be_visible()
+    github_override_smoke(page)
     page.get_by_role("button", name="Clear credential").click()
     expect(page.locator("#github-credential-status")).to_contain_text("No credential configured")
 

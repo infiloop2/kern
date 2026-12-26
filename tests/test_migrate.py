@@ -91,6 +91,21 @@ class MigrateRunnerTests(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
         self.migrations = Path(self.temp_dir.name)
 
+    def test_github_scopes_preserve_existing_default_and_grants(self) -> None:
+        migrate.up(target=107, quiet=True)
+        with db.transaction() as cur:
+            cur.execute("INSERT INTO github_credential(mode,token,updated_at,validation) VALUES ('pat','encrypted','now','{}')")
+            cur.execute("INSERT INTO proxy_github_token(token,updated_at) VALUES ('published','now')")
+        self.assertEqual(migrate.up(target=108, quiet=True), [108])
+        with db.transaction() as cur:
+            cur.execute("SELECT scope, token FROM github_credential")
+            self.assertEqual(cur.fetchall(), [("", "encrypted")])
+            cur.execute("SELECT scope, token FROM proxy_github_token")
+            self.assertEqual(cur.fetchall(), [("", "published")])
+            cur.execute("SELECT has_table_privilege('kern-proxy','github_credential','SELECT'),"
+                        " has_table_privilege('kern-proxy','proxy_github_token','SELECT')")
+            self.assertEqual(cur.fetchone(), (False, True))
+
     def test_account_enablement_migration_preserves_approved_extra_accounts(self) -> None:
         migrate.up(target=92, quiet=True)
         for provider, approval in (("openai-2", "codex_device_login"), ("openai-3", "codex_device_login"), ("xai-2", "grok_device_login")):

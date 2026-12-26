@@ -51,23 +51,19 @@ def refresh(force: bool = False) -> None:
     state.prune_github_repo_audits(set(repositories))
     if not repositories:
         return
-    token = state.read_proxy_github_token()
-    if not token:
-        # No token to audit with — the audit's whole point is what *this*
-        # credential can do, so every listed repository records the failure
-        # (fail closed: the API must never keep reporting facts computed for
-        # a credential that no longer works) and retries after convergence.
-        for owner, repo in repositories:
-            state.save_github_repo_audit(owner, repo, {}, "no credential token to audit with")
-        return
     stored = state.read_github_repo_audits()
-    due = [
-        {"owner": owner, "repo": repo}
-        for owner, repo in repositories
-        if force or _stale(stored.get((owner, repo)))
-    ]
-    if not due:
-        return
+    groups: dict[str, list[dict[str, str]]] = {}
+    for owner, repo in repositories:
+        token = state.read_proxy_github_token(f"{owner}/{repo}")
+        if not token:
+            state.save_github_repo_audit(owner, repo, {}, "no credential token to audit with")
+        elif force or _stale(stored.get((owner, repo))):
+            groups.setdefault(token, []).append({"owner": owner, "repo": repo})
+    for token, due in groups.items():
+        _audit_group(token, due)
+
+
+def _audit_group(token: str, due: list[dict[str, str]]) -> None:
     try:
         result = _run_helper_json(AUDIT_COMMAND, {"token": token, "repositories": due})
     except HelperError as exc:

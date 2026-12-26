@@ -4061,7 +4061,9 @@ class AdminApiIntegrationTests(AdminApiTestCase):
 
 
     def test_github_pending_push_approve_and_reject(self) -> None:
-        state.save_proxy_github_token("ghs_working")
+        self._enable_github_policy()
+        state.save_proxy_github_token("ghs_default")
+        state.save_proxy_github_token("ghs_working", scope="infiloop2/kern")
         state.enqueue_pending_push(
             "aa11bb22", "infiloop2", "kern",
             [{"old": "0" * 40, "new": "1" * 40, "ref": "refs/heads/main"}], [".github/workflows/ci.yml"], origin_thread_id=None,
@@ -4130,13 +4132,13 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         self.assertEqual([call["action"] for call in failure_calls], ["approve", "cleanup"])
         self.assertNotIn("token", failure_calls[1])
 
-        state.save_proxy_github_token(None)
+        state.save_proxy_github_token(None, scope="infiloop2/kern")
         state.enqueue_pending_push(
             "0badcafe", "infiloop2", "kern",
             [{"old": "0" * 40, "new": "8" * 40, "ref": "refs/heads/no-token"}],
             [".github/workflows/no-token.yml"], origin_thread_id=None,
         )
-        # Approving with no working token resolves the row exactly once: the
+        # The scoped token is unavailable. Never replay with the default. The
         # replay never runs (no token to push with), so the push fails
         # terminally and only the quarantine refs are torn down. Recovery is a
         # fresh push once the credential is fixed.
@@ -4150,7 +4152,7 @@ class AdminApiIntegrationTests(AdminApiTestCase):
         self.assertIsNotNone(no_token_row)
         assert no_token_row is not None
         self.assertEqual(no_token_row["status"], "failed")
-        state.save_proxy_github_token("ghs_working")
+        state.save_proxy_github_token("ghs_working", scope="infiloop2/kern")
 
         state.enqueue_pending_push(
             "ff99aa00", "infiloop2", "kern",
@@ -4195,6 +4197,49 @@ class AdminApiIntegrationTests(AdminApiTestCase):
                     self.request("POST", "/v1/network-tools/github-pending-pushes/ee77ff88/reject", {})
         self.assertEqual(racing.exception.code, 409)
         run.assert_not_called()
+
+    def test_github_repository_credentials_isolate_default_and_failed_overrides(self) -> None:
+        self._enable_github_policy()
+        path = "/v1/network-tools/github-credential"
+        scope = "infiloop2/kern"
+        target = path + "/" + scope
+        app = {"mode": "app", "app_id": "123", "installation_id": "456",
+               "private_key_pem": "-----BEGIN PRIVATE KEY-----secret"}
+        pat = {"mode": "pat", "token": "github_pat_scoped"}
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            self.request("PUT", path + "/other/repo", pat)
+        self.assertEqual(rejected.exception.code, 400)
+        with patch.object(github_credential, "_run_helper_json", return_value={
+            "token": "ghs_default", "expires_at": "2999-01-01T00:00:00Z"
+        }) as mint:
+            self.request("PUT", path, app)
+            _, metadata = self.request("PUT", path + "/Infiloop2/Kern", pat)
+            github_credential.reconcile()
+            mint.assert_called_once()
+        self.assertEqual(metadata["mode"], "app")
+        self.assertEqual(metadata["repository_credentials"][scope]["mode"], "pat")
+        for secret in ("secret", "github_pat_scoped", "ghs_default"):
+            self.assertNotIn(secret, json.dumps(metadata))
+        self.assertEqual(state.read_proxy_github_token(scope), "github_pat_scoped")
+        self.assertEqual(state.read_proxy_github_token("other/repo"), "ghs_default")
+        with state.db.transaction() as cur:
+            cur.execute("SELECT token FROM github_credential WHERE scope = %s", (scope,))
+            self.assertTrue(cur.fetchone()[0].startswith("enc:v1:"))
+        with patch.object(github_credential, "_run_helper_json", side_effect=github_credential.HelperError("failed")):
+            _, failed = self.request("PUT", target, app)
+        self.assertEqual(failed["repository_credentials"][scope]["validation"]["status"], "error")
+        self.assertIsNone(state.read_proxy_github_token(scope))
+        self.assertEqual(state.read_proxy_github_token(), "ghs_default")
+        self.request("DELETE", target)
+        self.assertEqual(state.read_proxy_github_token(scope), "ghs_default")
+        self.request("PUT", target, pat)
+        self.request("DELETE", path)
+        self.assertIsNone(state.read_proxy_github_token())
+        self.assertEqual(state.read_proxy_github_token(scope), "github_pat_scoped")
+        self.request("PUT", "/v1/network/policy", {"network_integrations": {}})
+        self.assertIsNone(state.read_proxy_github_token(scope))
+        self.request("DELETE", target)
+        self.assertEqual(state.github_credential_scopes(), [])
 
     def test_github_credential_pat_round_trip_publishes_working_token(self) -> None:
         self._enable_github_policy()

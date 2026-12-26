@@ -58,7 +58,7 @@ def approve(push_id: str) -> dict[str, Any]:
         raise PendingPushError("another pending push is being resolved")
     try:
         row = _require_pending(push_id)
-        token = state.read_proxy_github_token()
+        token = state.read_proxy_github_token(f"{row['owner']}/{row['repo']}")
         if not token:
             # An approval resolves the row exactly once. With no working token
             # the replay cannot run, so the push fails terminally like any other

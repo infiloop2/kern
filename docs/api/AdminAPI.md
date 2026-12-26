@@ -1320,6 +1320,8 @@ PUT    /v1/network/policy
 GET    /v1/network-tools/github-credential
 PUT    /v1/network-tools/github-credential
 DELETE /v1/network-tools/github-credential
+PUT    /v1/network-tools/github-credential/<owner>/<repo>
+DELETE /v1/network-tools/github-credential/<owner>/<repo>
 GET    /v1/network-tools/xai-video-storage
 PUT    /v1/network-tools/xai-video-storage
 DELETE /v1/network-tools/xai-video-storage
@@ -1337,8 +1339,10 @@ Network endpoints:
 | `GET` | `/v1/network/policy` | none | Network policy response | Returns active network policy. |
 | `PUT` | `/v1/network/policy` | Network policy request | Network policy response | Replaces network policy atomically. Disabling a managed provider integration deactivates its runtime, clears its account pin, closes its live runtime processes, and fails its running turns. |
 | `GET` | `/v1/network-tools/github-credential` | none | GitHub credential metadata | Returns credential metadata only; never the token. |
-| `PUT` | `/v1/network-tools/github-credential` | GitHub credential request | GitHub credential metadata | Stores or replaces the single fixed GitHub token. The `token` field is write-only. |
-| `DELETE` | `/v1/network-tools/github-credential` | none | GitHub credential metadata | Removes the stored credential and withdraws the proxy-injected working token. |
+| `PUT` | `/v1/network-tools/github-credential` | GitHub credential request | GitHub credential metadata | Stores or replaces the default GitHub credential. The `token` field is write-only. |
+| `DELETE` | `/v1/network-tools/github-credential` | none | GitHub credential metadata | Removes the default credential and its working token. Repository overrides are preserved. |
+| `PUT` | `/v1/network-tools/github-credential/<owner>/<repo>` | GitHub credential request | GitHub credential metadata | Sets a PAT or App override for an enabled write repository. An unlisted repository returns 400. |
+| `DELETE` | `/v1/network-tools/github-credential/<owner>/<repo>` | none | GitHub credential metadata | Clears only that override, including an inactive one, restoring default routing. |
 | `GET` | `/v1/network-tools/xai-video-storage` | none | Grok video storage metadata | Returns configuration status, bucket and region; never either credential. |
 | `PUT` | `/v1/network-tools/xai-video-storage` | Grok video storage request | Grok video storage metadata | Replaces all four fields; credentials are write-only. Does not enable Grok or change network policy. |
 | `DELETE` | `/v1/network-tools/xai-video-storage` | none | `{configured: false}` | Removes storage configuration; leaves bucket objects, Grok login and custom-domain rules intact. |
@@ -1348,7 +1352,7 @@ Network endpoints:
 | `POST` | `/v1/network-tools/github-pending-pushes/<id>/reject` | none | `{pending_push: {...}}` | Cleans up pending quarantine refs (best-effort) and marks the held push rejected. `404`/`409` as above. |
 | `GET` | `/v1/network/events?before=<seq>&decision=<allowed\|denied\|all>&limit=<n>` | query parameters optional | Network event response | Lists newest network decision events before an optional sequence cursor. |
 
-The `github-credential` routes work whether or not
+The default `github-credential` routes work whether or not
 `network_integrations.github` is enabled, so the credential can be
 staged before the integration is turned on; the proxy-injected working token
 is only ever published while GitHub is enabled.
@@ -1498,14 +1502,15 @@ GitHub credential metadata response fields:
 
 | Field | Type | Present | Meaning |
 | --- | --- | --- | --- |
-| `configured` | boolean | Always | Whether a credential is stored. |
+| `configured` | boolean | Always | Whether a default credential is stored. |
+| `repository_credentials` | object | Overrides exist | Lowercase owner/repo keys mapped to the same credential metadata fields, excluding nested overrides and audits. Inactive overrides remain until deleted. |
 | `mode` | string | When configured | `pat` or `app`. |
 | `updated_at` | string | When configured | RFC 3339 time the credential was last stored. |
 | `app_id` | string | `app` mode only | The stored GitHub App id. |
 | `installation_id` | string | `app` mode only | The stored installation id. |
 | `app_token_expires_at` | string | `app` mode, once the host has minted an installation token | Expiry of the current minted token (the host re-mints before it passes). Absent until the first successful mint. |
 | `validation` | object | When configured | Credential health: `{"status": "not_checked"}` before the first check, `{"status": "ok", "checked_at": ...}` after a success, `{"status": "error", "message": ..., "checked_at": ...}` after a failure — on failure the working token is withdrawn (fail closed) and the poller retries. |
-| `repository_audits` | array | When the policy lists `write_repositories` | One entry per listed write repository, in policy order. Audits warn, never gate: a failed or missing audit never blocks the credential or a policy publish. If no credential is configured, each repository reports an incomplete-audit warning. |
+| `repository_audits` | array | When the policy lists `write_repositories` | One entry per listed write repository, in policy order. Audits warn, never gate: a failed or missing audit never blocks the credential or a policy publish. A repository without an effective credential reports an incomplete-audit warning. |
 
 `repository_audits[]` entry fields:
 

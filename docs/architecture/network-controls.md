@@ -373,8 +373,7 @@ pending operator login. Other requests, including WebSocket upgrades, still
 require the data-plane pin. Discovery alone never approves an account or
 enables inference; the proxy needs no access to OAuth rows or account metadata.
 
-The GitHub credential — a pasted PAT or a GitHub App key with its minted
-installation tokens — lives in the admin-owned `github_credential` table with
+Each GitHub credential (default or exact repository override) lives in the admin-owned `github_credential` table with
 no proxy grant at all, because the network guard only decides repository
 reachability and never needs the secret; its secret columns are additionally
 encrypted at rest (key in the `secret_keys` table, so a stray read of the
@@ -382,7 +381,13 @@ credential table alone reveals nothing). The admin API exposes at most
 credential metadata (`configured`, mode, app/installation ids, expiry,
 validation status), never token or key material.
 
-The active working token lives in the proxy-readable `proxy_github_token`
+An empty scope selects the default. An exact repository row takes precedence
+in one database snapshot. Replacing an override atomically withdraws the old
+token and masks the default until publication succeeds. A missing write policy
+entry suppresses the scoped token immediately. Clearing an override deletes its
+mask and restores the default. No login probing or credential retries occur.
+
+Each active working token lives in a proxy-readable `proxy_github_token`
 row (the `proxy_provider_pins` pattern): the admin service publishes it on
 mint/set/replace and clears it on disable or delete, while the credential row
 itself — App PEM key, PAT storage — keeps no proxy grant. The row holds

@@ -441,6 +441,9 @@
               <h3>GitHub credential</h3>
               <button class="ghost sm" id="github-credential-clear" data-action="delete-github-credential" hidden>Clear credential</button>
             </div>
+            <label class="field-label" for="github-credential-scope">Use credential for</label>
+            <select id="github-credential-scope"><option value="">Default for GitHub</option></select>
+            <p class="muted">Choose a write repository to override the default. If its credential fails, Kern will not try another credential.</p>
             <div class="credential-current">
               <span id="github-credential-status" class="muted"></span>
             </div>

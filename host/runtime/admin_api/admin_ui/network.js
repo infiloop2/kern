@@ -958,25 +958,67 @@ export function toggleGithubCredentialMode() {
   $("github-app-fields").hidden = !app;
 }
 
-async function loadGithubCredential() {
+let githubCredentials = {};
+let githubLoadSequence = 0;
+
+function githubCredentialPath() {
+  const scope = $("github-credential-scope").value;
+  return "/v1/network-tools/github-credential" + (scope ? "/" + scope : "");
+}
+
+function renderGithubCredentials(metadata) {
+  githubCredentials = metadata;
+  const select = $("github-credential-scope");
+  const selected = select.value;
+  const active = githubRepositories(activeNetworkPolicy).map(item => `${item.owner}/${item.repo}`);
+  const overrides = metadata.repository_credentials || {};
+  select.replaceChildren(new Option("Default for GitHub", ""));
+  for (const scope of new Set([...active, ...Object.keys(overrides), ...(selected ? [selected] : [])])) {
+    const detail = !active.includes(scope) ? "inactive" : overrides[scope]?.mode === "app"
+      ? "GitHub App" : overrides[scope] ? "PAT" : "uses default";
+    select.add(new Option(`${scope} (${detail})`, scope));
+  }
+  select.value = selected;
+  renderGithubCredentialStatus();
+  renderGithubAudit(metadata.repository_audits);
+}
+
+export function selectGithubCredential() {
+  for (const id of ["github-token", "github-app-id", "github-app-installation-id", "github-app-private-key"]) {
+    $(id).value = "";
+  }
+  renderGithubCredentialStatus();
+}
+
+function renderGithubCredentialStatus() {
+  const scope = $("github-credential-scope").value;
+  const metadata = scope ? githubCredentials.repository_credentials?.[scope] || {} : githubCredentials;
+  const active = !scope || githubRepositories(activeNetworkPolicy).some(item => `${item.owner}/${item.repo}` === scope);
   const status = $("github-credential-status");
+  $("github-credential-clear").hidden = metadata.configured !== true;
+  $("github-credential-form-label").textContent = metadata.configured ? "Replace credential" : "Set a new credential";
+  $("github-credential-form-label").parentElement.hidden = !active;
+  const validation = metadata.validation?.status ? ` (validation: ${metadata.validation.status})` : "";
+  if (!active) {
+    status.textContent = "Inactive. Adding this write repository again reactivates any saved credential.";
+  } else if (!metadata.configured) {
+    status.textContent = scope ? "Uses the default credential, if configured." : "No credential configured. Public repository reads work without one.";
+  } else if (metadata.mode === "app") {
+    const expires = metadata.app_token_expires_at ? `; token expires ${metadata.app_token_expires_at}` : "";
+    status.textContent = `Configured: GitHub App ${metadata.app_id || ""}, installation ${metadata.installation_id || ""}${expires}${validation}.`;
+  } else {
+    const updated = metadata.updated_at ? ` (updated ${metadata.updated_at})` : "";
+    status.textContent = `Configured: fine-grained token (PAT)${updated}${validation}.`;
+  }
+}
+
+async function loadGithubCredential() {
+  const sequence = ++githubLoadSequence;
   try {
-    const metadata = await api("GET", "/v1/network-tools/github-credential");
-    renderGithubAudit(metadata.repository_audits);
-    $("github-credential-clear").hidden = metadata.configured !== true;
-    $("github-credential-form-label").textContent = metadata.configured ? "Replace credential" : "Set a new credential";
-    const validation = metadata.validation && metadata.validation.status ? ` (validation: ${metadata.validation.status})` : "";
-    if (!metadata.configured) {
-      status.textContent = "No credential configured. Public repository reads work without one.";
-    } else if (metadata.mode === "app") {
-      const expires = metadata.app_token_expires_at ? `; token expires ${metadata.app_token_expires_at}` : "";
-      status.textContent = `Configured: GitHub App ${metadata.app_id || ""}, installation ${metadata.installation_id || ""}${expires}${validation}.`;
-    } else {
-      const updated = metadata.updated_at ? ` (updated ${metadata.updated_at})` : "";
-      status.textContent = `Configured: fine-grained token (PAT)${updated}${validation}.`;
-    }
+    const data = await api("GET", "/v1/network-tools/github-credential");
+    if (sequence === githubLoadSequence) renderGithubCredentials(data);
   } catch (error) {
-    status.textContent = error.message;
+    if (sequence === githubLoadSequence) $("github-credential-status").textContent = error.message;
   }
 }
 
@@ -989,7 +1031,7 @@ export async function recheckGithubAudit() {
   policyMessage("github", "Re-checking repository audits…");
   try {
     const metadata = await api("POST", "/v1/network-tools/github-audit", {});
-    renderGithubAudit(metadata.repository_audits);
+    renderGithubCredentials(metadata);
     policyMessage("github", "Repository audits refreshed.");
   } catch (error) { policyMessage("github", error.message, true); }
 }
@@ -1012,7 +1054,7 @@ export async function setGithubCredential() {
     body = {"mode": "pat", "token": token};
   }
   try {
-    await api("PUT", "/v1/network-tools/github-credential", body);
+    await api("PUT", githubCredentialPath(), body);
     $("github-token").value = "";
     $("github-app-private-key").value = "";
     policyMessage("github", "GitHub credential stored.");
@@ -1022,7 +1064,7 @@ export async function setGithubCredential() {
 
 export async function deleteGithubCredential() {
   try {
-    await api("DELETE", "/v1/network-tools/github-credential");
+    await api("DELETE", githubCredentialPath());
     policyMessage("github", "GitHub credential cleared.");
   } catch (error) { policyMessage("github", error.message, true); }
   await loadGithubCredential();

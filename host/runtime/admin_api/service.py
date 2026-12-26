@@ -1182,8 +1182,18 @@ def _network_events_route(request: _RouteRequest) -> dict[str, Any]:
     }
 
 
+_GITHUB_OVERRIDE = re.compile(r"/v1/network-tools/github-credential/([a-zA-Z0-9-]{1,39}/[a-zA-Z0-9._-]{1,100})")
+
+
+def _put_github_override(request: _RouteRequest) -> dict[str, Any]:
+    scope = request.capture(1).lower()
+    if scope not in github_credential.active_scopes():
+        raise ApiError(HTTPStatus.BAD_REQUEST, "Select an enabled GitHub write repository")
+    return replace_github_credential(request.body, scope)
+
+
 def _delete_github_credential_route(request: _RouteRequest) -> dict[str, Any]:
-    deleted = github_credential.delete()
+    deleted = github_credential.delete(request.capture(1).lower() if request.path_match else "")
     github_repo_audit.refresh(force=True)
     return _credential_response(deleted)
 
@@ -1386,6 +1396,8 @@ _ROUTES: tuple[_Route, ...] = (
     _Route("DELETE", "/v1/network-tools/xai-video-storage", lambda request: xai_video_storage.delete()),
     _Route("PUT", "/v1/network-tools/github-credential", lambda request: replace_github_credential(request.body)),
     _Route("DELETE", "/v1/network-tools/github-credential", _delete_github_credential_route),
+    _Route("PUT", _GITHUB_OVERRIDE, _put_github_override, operator_only=True, query_keys=frozenset()),
+    _Route("DELETE", _GITHUB_OVERRIDE, _delete_github_credential_route, operator_only=True, query_keys=frozenset()),
     _Route("POST", "/v1/network-tools/github-audit", _github_audit_route),
     _Route(
         "GET",
@@ -1511,7 +1523,7 @@ def delete_host_inference_provider(provider: str) -> dict[str, Any]:
     return {"provider": state.clear_host_inference_provider(provider)}
 
 
-def replace_github_credential(body: Any) -> dict[str, Any]:
+def replace_github_credential(body: Any, scope: str = "") -> dict[str, Any]:
     if not isinstance(body, dict):
         raise ApiError(HTTPStatus.BAD_REQUEST, "GitHub credential request must be an object")
     mode = body.get("mode")
@@ -1522,7 +1534,7 @@ def replace_github_credential(body: Any) -> dict[str, Any]:
         token = body.get("token")
         if not isinstance(token, str) or not token.strip() or any(character.isspace() for character in token):
             raise ApiError(HTTPStatus.BAD_REQUEST, "token must be a non-empty token string without whitespace")
-        saved = github_credential.set_pat(token.strip())
+        saved = github_credential.set_pat(token.strip(), scope)
         github_repo_audit.refresh(force=True)
         return _credential_response(saved)
     if mode == "app":
@@ -1538,7 +1550,7 @@ def replace_github_credential(body: Any) -> dict[str, Any]:
             raise ApiError(HTTPStatus.BAD_REQUEST, "installation_id must be the numeric installation id")
         if not isinstance(private_key_pem, str) or not private_key_pem.strip().startswith("-----BEGIN"):
             raise ApiError(HTTPStatus.BAD_REQUEST, "private_key_pem must be the GitHub App PEM private key")
-        saved = github_credential.set_app(app_id.strip(), installation_id.strip(), private_key_pem.strip() + "\n")
+        saved = github_credential.set_app(app_id.strip(), installation_id.strip(), private_key_pem.strip() + "\n", scope)
         github_repo_audit.refresh(force=True)
         return _credential_response(saved)
     raise ApiError(HTTPStatus.BAD_REQUEST, "mode must be 'pat' or 'app'")

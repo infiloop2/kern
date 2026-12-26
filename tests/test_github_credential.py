@@ -257,5 +257,42 @@ class TokenStalenessTests(unittest.TestCase):
         self.assertTrue(github_credential._token_stale("not a timestamp"))
 
 
+
+class RepositoryCredentialTests(unittest.TestCase):
+    def test_only_repository_paths_route_to_their_own_credential(self) -> None:
+        from host.network_integrations.github import guard
+        for host, path, scope in [
+            ("api.github.com", "/repos/Owner/Project/issues", "owner/project"),
+            ("api.github.com", "/repos/owner/other/../project/issues", "owner/project"),
+            ("api.github.com", "/repos/owner/project-two", "owner/project-two"),
+            ("api.github.com", "/search/issues", ""),
+            ("api.github.com", "/user", ""),
+            ("uploads.github.com", "/repos/owner/project/releases/1/assets", "owner/project"),
+            ("github.com", "/Owner/Project.git/git-receive-pack", "owner/project"),
+            ("github.com", "/Owner/Project.GIT/info/refs", "owner/project"),
+            ("raw.githubusercontent.com", "/owner/project/main/file.txt", "owner/project"),
+            ("codeload.github.com", "/owner/project/zip/main", "owner/project"),
+        ]:
+            with self.subTest(host=host, path=path), patch.object(guard, "read_proxy_github_token", return_value=None) as token:
+                headers = guard.rewrite_request_headers(
+                    None, "GET", host, path, "repo=owner/project", [("Authorization", "agent")], b"")
+                token.assert_called_once_with(scope)
+                self.assertNotIn("Authorization", dict(headers))
+
+    def test_audit_groups_repositories_by_effective_token(self) -> None:
+        from host.runtime.admin_api import github_repo_audit as audit
+        repos = [("a", "one"), ("a", "two"), ("b", "three"), ("b", "four")]
+        with (patch.object(audit, "state") as state,
+              patch.object(audit, "_policy_repositories", return_value=repos),
+              patch.object(audit, "_audit_group") as group):
+            state.read_proxy_github_token.side_effect = ["default", "default", "special", None]
+            audit.refresh(force=True)
+        self.assertEqual([call.args for call in group.call_args_list], [
+            ("default", [{"owner": "a", "repo": "one"}, {"owner": "a", "repo": "two"}]),
+            ("special", [{"owner": "b", "repo": "three"}]),
+        ])
+        state.save_github_repo_audit.assert_called_once_with("b", "four", {}, "no credential token to audit with")
+
+
 if __name__ == "__main__":
     unittest.main()
