@@ -226,6 +226,7 @@ class MockState:
         }
     )
     github_credential: dict[str, Any] | None = None
+    github_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
     codex_oauth: dict[str, str] = field(default_factory=dict)
     codex_2_oauth: dict[str, str] = field(default_factory=dict)
     codex_3_oauth: dict[str, str] = field(default_factory=dict)
@@ -1546,6 +1547,8 @@ def route(method: str, path: str, query: dict[str, list[str]], body: Any) -> dic
             elif method == "DELETE":
                 STATE.xai_video_storage = {"configured": False}
             return dict(STATE.xai_video_storage)
+    if path.startswith("/v1/network-tools/github-credential/"):
+        return github_credential_route(method, body, path.removeprefix("/v1/network-tools/github-credential/"))
     if path == "/v1/network-tools/github-credential":
         return github_credential_route(method, body)
     if method == "GET" and path == "/v1/network-tools/github-pending-pushes":
@@ -2728,10 +2731,11 @@ def read_agent_file(path: str) -> dict[str, Any]:
     }
 
 
-def github_credential_route(method: str, body: Any) -> dict[str, Any]:
+def github_credential_route(method: str, body: Any, scope: str = "") -> dict[str, Any]:
     # Like the real admin API, deliberately not gated on the GitHub
     # integration being enabled: credentials can be staged first.
     with STATE.lock:
+        credential = STATE.github_overrides.get(scope) if scope else STATE.github_credential
         if method == "PUT":
             if not isinstance(body, dict):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "GitHub credential request must be an object")
@@ -2740,12 +2744,12 @@ def github_credential_route(method: str, body: Any) -> dict[str, Any]:
                 token = body.get("token")
                 if not isinstance(token, str) or not token.strip() or any(character.isspace() for character in token):
                     raise ApiError(HTTPStatus.BAD_REQUEST, "token must be a non-empty token string without whitespace")
-                STATE.github_credential = {"mode": "pat", "updated_at": STATE.now(), "validation": {"status": "not_checked"}}
+                credential = {"mode": "pat", "updated_at": STATE.now(), "validation": {"status": "not_checked"}}
             elif mode == "app":
                 for field_name in ("app_id", "installation_id", "private_key_pem"):
                     if not isinstance(body.get(field_name), str) or not body[field_name].strip():
                         raise ApiError(HTTPStatus.BAD_REQUEST, f"{field_name} is required for app mode")
-                STATE.github_credential = {
+                credential = {
                     "mode": "app",
                     "app_id": body["app_id"].strip(),
                     "installation_id": body["installation_id"].strip(),
@@ -2756,10 +2760,17 @@ def github_credential_route(method: str, body: Any) -> dict[str, Any]:
             else:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "mode must be 'pat' or 'app'")
         elif method == "DELETE":
-            STATE.github_credential = None
+            credential = None
         elif method != "GET":
             raise ApiError(HTTPStatus.NOT_FOUND, "route not found")
+        if not scope:
+            STATE.github_credential = credential
+        elif credential is None:
+            STATE.github_overrides.pop(scope, None)
+        else:
+            STATE.github_overrides[scope] = credential
         response = {"configured": False} if STATE.github_credential is None else {"configured": True, **STATE.github_credential}
+        response["repository_credentials"] = {key: {"configured": True, **value} for key, value in STATE.github_overrides.items()}
         audits = github_repo_audits_locked()
         if audits:
             response["repository_audits"] = audits

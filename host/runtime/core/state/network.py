@@ -393,9 +393,15 @@ _GITHUB_CREDENTIAL_COLUMNS = (
 _GITHUB_CREDENTIAL_SECRET_COLUMNS = ("token", "private_key_pem")
 
 
-def read_github_credential() -> dict[str, Any]:
+def github_credential_scopes() -> list[str]:
     with db.transaction() as cur:
-        cur.execute(f"SELECT {', '.join(_GITHUB_CREDENTIAL_COLUMNS)} FROM github_credential")
+        cur.execute("SELECT scope FROM github_credential WHERE scope <> '' ORDER BY scope")
+        return [row[0] for row in cur.fetchall()]
+
+
+def read_github_credential(scope: str = "") -> dict[str, Any]:
+    with db.transaction() as cur:
+        cur.execute(f"SELECT {', '.join(_GITHUB_CREDENTIAL_COLUMNS)} FROM github_credential WHERE scope = %s", (scope,))
         row = cur.fetchone()
     if row is None:
         return {}
@@ -406,16 +412,19 @@ def read_github_credential() -> dict[str, Any]:
     return credential
 
 
-def save_github_credential(credential: dict[str, Any] | None) -> None:
-    """Replace or clear the single fixed GitHub credential row."""
+def save_github_credential(credential: dict[str, Any] | None, scope: str = "") -> None:
+    """Revoke the old token in the same transaction as a change of identity."""
     with mutation() as cur:
-        cur.execute("DELETE FROM github_credential")
+        cur.execute("DELETE FROM github_credential WHERE scope = %s", (scope,))
+        cur.execute("DELETE FROM proxy_github_token WHERE scope = %s", (scope,))
         if credential is None:
             return
+        if scope:
+            cur.execute("INSERT INTO proxy_github_token (scope, updated_at) VALUES (%s, %s)", (scope, utc_now()))
         cur.execute(
-            f"INSERT INTO github_credential (singleton, {', '.join(_GITHUB_CREDENTIAL_COLUMNS)})"
-            f" VALUES (TRUE, {', '.join(['%s'] * len(_GITHUB_CREDENTIAL_COLUMNS))})",
-            tuple(
+            f"INSERT INTO github_credential (scope, {', '.join(_GITHUB_CREDENTIAL_COLUMNS)})"
+            f" VALUES (%s, {', '.join(['%s'] * len(_GITHUB_CREDENTIAL_COLUMNS))})",
+            (scope,) + tuple(
                 db.jsonb(credential.get(column) or {})
                 if column == "validation"
                 else _encrypt_secret(credential.get(column))
@@ -426,50 +435,45 @@ def save_github_credential(credential: dict[str, Any] | None) -> None:
         )
 
 
-def set_github_credential_validation(validation: dict[str, Any]) -> None:
+def set_github_credential_validation(validation: dict[str, Any], scope: str = "") -> None:
     with mutation() as cur:
-        cur.execute("UPDATE github_credential SET validation = %s", (db.jsonb(validation),))
+        cur.execute("UPDATE github_credential SET validation = %s WHERE scope = %s", (db.jsonb(validation), scope))
 
 
-# -- proxy github token (the proxy's working copy; SELECT grant) ----------------------
-
-
-def save_proxy_github_token(token: str | None, expires_at: str | None = None) -> None:
-    """Replace or clear the proxy's working copy of the active GitHub token —
-    the only copy: ``expires_at`` (app mode; None for a PAT) is what reconcile
-    checks to re-mint in time. Stored as secretbox ciphertext like every other
-    secret; the proxy role holds SELECT on this row and on secret_keys (see
-    migration 0002), which together decrypt exactly this working set and
-    nothing else."""
+def save_proxy_github_token(token: str | None, expires_at: str | None = None, scope: str = "") -> None:
+    """Publish encrypted working material, retaining a mask on scoped failure."""
     ciphertext = _encrypt_secret(token)
     with mutation() as cur:
-        cur.execute("DELETE FROM proxy_github_token")
-        if ciphertext is not None:
+        cur.execute("DELETE FROM proxy_github_token WHERE scope = %s", (scope,))
+        if ciphertext is not None or scope:
             cur.execute(
-                "INSERT INTO proxy_github_token (singleton, token, expires_at, updated_at) VALUES (TRUE, %s, %s, %s)",
-                (ciphertext, expires_at, utc_now()),
+                "INSERT INTO proxy_github_token (scope, token, expires_at, updated_at) VALUES (%s, %s, %s, %s)",
+                (scope, ciphertext, expires_at, utc_now()),
             )
 
 
 _proxy_github_token_cache: tuple[str, str] | None = None
 
 
-def read_proxy_github_token() -> str | None:
-    """The active token the proxy injects, or None while GitHub is disabled
-    or no credential is stored. Runs under the proxy role (SELECT grant)."""
-    record = read_proxy_github_token_record()
+def read_proxy_github_token(scope: str = "") -> str | None:
+    """Select once. A configured but unavailable override never tries the default."""
+    record = read_proxy_github_token_record(scope, include_default=True)
     return record["token"] if record else None
 
 
-def read_proxy_github_token_record() -> dict[str, Any] | None:
-    """The working-token row (``token`` decrypted, plus ``expires_at``), or
-    None when nothing is published. Reconcile reads the expiry to decide
-    whether the published app token still has margin or must be re-minted."""
+def read_proxy_github_token_record(scope: str = "", *, include_default: bool = False) -> dict[str, Any] | None:
+    """Reconciliation and metadata always use exact rows, never inherited tokens."""
     global _proxy_github_token_cache
     with db.transaction() as cur:
-        cur.execute("SELECT token, expires_at FROM proxy_github_token")
+        cur.execute(
+            "SELECT CASE WHEN scope = '' OR EXISTS (SELECT 1 FROM github_repositories r"
+            " WHERE r.owner || '/' || r.repo = t.scope) THEN token END, expires_at"
+            " FROM proxy_github_token t WHERE scope = %s OR (%s AND scope = '')"
+            " ORDER BY (scope = %s) DESC LIMIT 1",
+            (scope, include_default, scope),
+        )
         row = cur.fetchone()
-    if not row:
+    if not row or row[0] is None:
         return None
     ciphertext, expires_at = str(row[0]), row[1]
     cached = _proxy_github_token_cache
@@ -617,8 +621,8 @@ def prune_pending_pushes(cur: Any, keep: int = PENDING_PUSH_HISTORY_LIMIT) -> No
     )
 
 
-def read_github_credential_metadata() -> dict[str, Any]:
-    credential = read_github_credential()
+def read_github_credential_metadata(scope: str = "") -> dict[str, Any]:
+    credential = read_github_credential(scope)
     mode = credential.get("mode")
     if mode not in ("pat", "app"):
         return {"configured": False}
@@ -630,7 +634,7 @@ def read_github_credential_metadata() -> dict[str, Any]:
             value["app_id"] = credential["app_id"]
         if isinstance(credential.get("installation_id"), str):
             value["installation_id"] = credential["installation_id"]
-        published = read_proxy_github_token_record()
+        published = read_proxy_github_token_record(scope)
         if published and isinstance(published.get("expires_at"), str):
             value["app_token_expires_at"] = published["expires_at"]
     validation = credential.get("validation")

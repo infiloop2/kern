@@ -79,6 +79,7 @@ PATTERN_SAMPLES = (
     "/v1/host-inference/providers/openai", "/v1/tools/events/1",
     "/v1/host-diagnostics/1", "/v1/tools", "/v1/tools/instagram/approvals",
     "/v1/tools/instagram/approvals/approval-1/approve",
+    "/v1/network-tools/github-credential/owner/repo",
     "/v1/network-tools/github-pending-pushes/push-1/approve",
 )
 SPECIAL_PROTECTED_PATHS = (

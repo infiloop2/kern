@@ -143,6 +143,17 @@ def host_allowed(config: GitHubIntegration, host: str) -> bool:
     return _route(host) is not None
 
 
+def _credential_scope(host: str, path: str) -> str:
+    normalized = normalized_path(path)
+    if host in GITHUB_BEARER_DOMAINS:
+        prefix, separator, rest = normalized.lstrip("/").partition("/")
+        if not separator or prefix.lower() != "repos":
+            return ""
+        normalized = rest
+    target = _github_repo_from_path(normalized)
+    return "/".join(target) if target else ""
+
+
 def rewrite_request_headers(
     config: object,
     method: str,
@@ -161,10 +172,9 @@ def rewrite_request_headers(
     integration cannot claim these domains, so every allowed request here
     came through the GitHub integration. Without a working token the
     request goes upstream unauthenticated (public reads work, private access
-    gets GitHub's plain 401). Only ``host`` and ``headers`` matter here; the
-    full request shape in the hook signature exists for integrations that
-    re-sign bodies (Bedrock)."""
-    del config, method, path, query, body
+    gets a GitHub rejection). Only an exact repository path can select
+    a repository credential. Headers, body and query cannot select one."""
+    del config, method, query, body
     headers = fixed_user_agent(headers)
     lowered = host.lower()
     if (
@@ -179,7 +189,7 @@ def rewrite_request_headers(
         return headers
     if lowered in GITHUB_STRIP_ONLY_DOMAINS:
         return headers
-    token = read_proxy_github_token()
+    token = read_proxy_github_token(_credential_scope(lowered, path))
     if not token:
         return headers
     if lowered in GITHUB_BEARER_DOMAINS:
@@ -353,14 +363,14 @@ def gate_response(
             return push_gate.build_http_response(report), "github_main_push_denied"
     if not config.require_dot_github_approval:
         return None, None
-    owner, repo = parts[0].lower(), parts[1].removesuffix(".git").lower()
+    owner, repo = parts[0].lower(), parts[1].lower().removesuffix(".git")
     try:
         with push_gate.quarantine_lock():
             # inspect() runs index-pack, so the count must be checked first.
             # The independent 128 MiB gated-push cap bounds each of these ten pushes.
             if count_pending_pushes() >= push_gate.PENDING_PUSH_LIMIT:
                 return None, "github_push_queue_full"
-            result = push_gate.inspect(owner, repo, body, read_proxy_github_token())
+            result = push_gate.inspect(owner, repo, body, read_proxy_github_token(f"{owner}/{repo}"))
             if not result.touches_github:
                 return None, None  # nothing under .github/ changed: forward the push
             push_id = push_gate.new_push_id()
@@ -386,7 +396,7 @@ def _github_repo_from_path(path: str) -> tuple[str, str] | None:
     parts = [part for part in path.split("/") if part]
     if len(parts) < 2:
         return None
-    return parts[0].lower(), parts[1].removesuffix(".git").lower()
+    return parts[0].lower(), parts[1].lower().removesuffix(".git")
 
 
 def _github_com_request_denied(
@@ -461,7 +471,7 @@ def _github_api_request_denied(
         return "github_write_repo_required"
     parts = [part for part in path.split("/") if part]
     if len(parts) >= 3 and parts[0] == "repos":
-        owner, repo = parts[1].lower(), parts[2].removesuffix(".git").lower()
+        owner, repo = parts[1].lower(), parts[2].lower().removesuffix(".git")
         denial = _github_repo_admin_write_denied(parts, method, host=host)
         if denial is not None:
             return denial

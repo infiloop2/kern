@@ -31,7 +31,7 @@ import {
   addDomainRule, addGithubRepo, deleteGithubCredential, saveXaiVideoStorage, deleteXaiVideoStorage,
   loadPolicy, recheckGithubAudit, removeDomainRule,
   removeGithubRepo, resetLinkedAccount, connectBedrockCredentials, setProviderWebSearch, setGithubBlockMainPushes,
-  setGithubCredential, setGithubRequireApproval,
+  setGithubCredential, selectGithubCredential, setGithubRequireApproval,
   setIntegrationEnabled, setRuntimeAccountEnabled, toggleGithubCredentialMode,
   selectIntegrationDetail, toggleGithubRepoAudit, saveHostInferenceProvider,
   enableHostInferenceProvider,
@@ -1574,6 +1574,7 @@ window.addEventListener("popstate", event => {
 bindIPhoneStandaloneSidebarSwipe();
 $("host-diagnostic-severity").addEventListener("change", changeHostDiagnosticFilters);
 $("host-diagnostic-component").addEventListener("change", changeHostDiagnosticFilters);
+$("github-credential-scope").addEventListener("change", selectGithubCredential);
 $("github-credential-mode").addEventListener("change", toggleGithubCredentialMode);
 $("policy-guard-request-content").addEventListener("change", event => {
   const websocket = $("policy-allow-websocket");

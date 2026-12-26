@@ -45,8 +45,8 @@ The categories are:
 | `managed_integrations` | fixed | Finite bundled integration catalog. |
 | `github_repositories` | fixed | Replaced atomically from one bounded, validated network-policy request. |
 | `secret_keys` | fixed | Singleton. |
-| `github_credential` | fixed | Singleton. |
-| `proxy_github_token` | fixed | Singleton. |
+| `github_credential` | fixed | One default and one per operator-saved repository override, retained until cleared. |
+| `proxy_github_token` | fixed | One working row per scope. Inactive or failed overrides have a null token. |
 | `github_repo_audit` | fixed | At most one row per configured GitHub repository; stale repositories are pruned. |
 | `github_settings` | fixed | Singleton. |
 | `pending_pushes` | retention | At most 10 pending pushes and the newest 100 resolved rows. |

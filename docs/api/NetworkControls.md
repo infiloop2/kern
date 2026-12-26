@@ -549,10 +549,26 @@ implementation note is in
 
 ### GitHub Credential
 
-There is one fixed GitHub credential, managed through
-`PUT /v1/network-tools/github-credential` (see
-[AdminAPI.md](AdminAPI.md#network)); it is separate from the write-repository
-list and authenticates both reads and writes. Two modes:
+Kern supports a default credential and one optional override per write repository.
+In **Home > Integrations > GitHub**, add the write repository, select its exact
+`owner/repo` under **Use credential for**, choose a mode and save. The default
+can remain a GitHub App while a personal repository uses a fine-grained token.
+Limit the token on GitHub to the intended repository and necessary permissions.
+For example, an issue board needs Issues read/write. A PAT acts as its owner.
+
+Kern selects the credential on each allowed request. REST and uploads use
+`/repos/owner/repo`. Git, web, raw and codeload use `/owner/repo`. Names are
+case-insensitive and a Git transport suffix is removed. Other paths, including
+global searches and numeric repository routes, use the default. Signed download
+hosts receive no credential. Queries and agent headers cannot select an identity.
+The same selection applies to audits, push inspection and approved replay.
+No matching override means the default applies. A failed override never tries
+the default. Removing a repository leaves its override saved but inactive,
+masking the default on its named paths until you clear it or re-add the repository.
+**Clear credential** affects only the selection. Clearing an override restores
+default routing. GitHub-side access and Kern's write policy remain independent.
+
+See [AdminAPI.md](AdminAPI.md#network) for the two supported modes.
 
 | Mode | Operator provides | Behavior |
 | --- | --- | --- |
@@ -589,7 +605,7 @@ configuration; without a credential, public repository reads still work. The
 wiring is described in
 [../architecture/network-controls.md](../architecture/network-controls.md).
 
-The credential can be stored (or deleted) whether or not the integration is
+The default credential can be stored (or deleted) whether or not the integration is
 enabled — staging the credential first and then enabling the policy is the
 order that never leaves the proxy allowing writes with no working token.
 

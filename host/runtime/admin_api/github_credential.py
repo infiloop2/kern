@@ -1,45 +1,9 @@
-"""Admin-side GitHub credential management.
+"""Admin-owned GitHub credentials, keyed by canonical owner/repo or the empty default.
 
-The single fixed credential lives in the admin database (``github_credential``
-table, no proxy grant). Two credential modes:
-
-- ``pat``: the operator pastes a fine-grained personal access token.
-- ``app``: the operator provides a GitHub App id, installation id, and PEM
-  private key; the host mints short-lived installation tokens and refreshes
-  them before their one-hour expiry.
-
-Minted app tokens are installation-wide: which repositories a token can reach
-is bounded by the App installation (operator-managed on GitHub), and every
-request is enforced against the policy's repository list by the network
-proxy's GitHub guard. The token is deliberately not re-scoped to the policy —
-the proxy is the per-repository boundary, so the credential never has to
-track, verify, or chase the repository list.
-
-The agent never holds the token. The active working token lives in the
-proxy-readable ``proxy_github_token`` row, and the proxy injects it into
-policy-approved GitHub requests (stripping whatever ``Authorization`` the
-agent sent) — see the GitHub guard's ``rewrite_request_headers``. There is no
-agent-readable credential file, so there is nothing the agent can copy and
-exfiltrate through other allowed egress, and revocation is one row delete.
-
-Credential health and GitHub enablement are deliberately separate concerns:
-the policy decides whether GitHub domains are reachable, the credential row
-decides what token (if any) the proxy injects, and ``validation`` reports
-only the credential's own health. The two meet in exactly one place:
-``reconcile()`` keeps the working-token row present exactly while GitHub is
-enabled with a credential stored. It runs after every credential change and
-policy publish (``mint_fresh=True`` when the GitHub integration changed, because an
-installation token only covers the repositories and App permissions granted
-at mint time) and from the orchestrator poller every cycle. Any failure —
-a mint, a row write — records itself in ``validation``, clears the working
-token (fail closed: a token that may not match the stored credential or the
-published repository list must not stay injectable), and is retried on the
-next cycle. The working-token row is the only copy — there is no separate
-mint cache that could drift from it.
-
-Minting needs outbound network access, which the admin service does not have,
-so GitHub API calls go through the fixed root helper
-(``mint-github-app-token``).
+Each scope holds an encrypted PAT or App identity and signing key. Only working
+tokens reach the proxy table. A failed override remains reserved so requests
+cannot change identity by falling back. App mints run through a fixed helper
+because the admin service has no outbound access.
 """
 
 from __future__ import annotations
@@ -60,16 +24,28 @@ REFRESH_MARGIN = timedelta(minutes=15)
 # One lock serializes every credential mutation (set/delete/reconcile) across
 # the API threads and the poller: without it, a reconcile that is mid-mint
 # when an operator deletes the credential or disables GitHub would publish
-# its token after the removal. Mints normally take about a second; the worst
-# case a blocked DELETE waits is the helper timeout.
+# its token after the removal. Each mint is bounded by the helper timeout.
 _CREDENTIAL_LOCK = threading.RLock()
 
 
 def metadata() -> dict[str, Any]:
-    return state.read_github_credential_metadata()
+    result = state.read_github_credential_metadata()
+    scopes = state.github_credential_scopes()
+    if scopes:
+        result["repository_credentials"] = {
+            scope: state.read_github_credential_metadata(scope) for scope in scopes
+        }
+    return result
 
 
-def set_pat(token: str) -> dict[str, Any]:
+def active_scopes() -> set[str]:
+    config = managed_integration("github")
+    if not config.get("enabled"):
+        return set()
+    return {""} | {f"{item['owner']}/{item['repo']}" for item in config.get("write_repositories", [])}
+
+
+def set_pat(token: str, scope: str = "") -> dict[str, Any]:
     with _CREDENTIAL_LOCK:
         state.save_github_credential(
             {
@@ -77,13 +53,13 @@ def set_pat(token: str) -> dict[str, Any]:
                 "token": token,
                 "updated_at": state.utc_now(),
                 "validation": {"status": "not_checked"},
-            }
+            }, scope,
         )
-        reconcile(mint_fresh=True)
+        _refresh(scope, True, scope in active_scopes())
         return metadata()
 
 
-def set_app(app_id: str, installation_id: str, private_key_pem: str) -> dict[str, Any]:
+def set_app(app_id: str, installation_id: str, private_key_pem: str, scope: str = "") -> dict[str, Any]:
     with _CREDENTIAL_LOCK:
         state.save_github_credential(
             {
@@ -93,50 +69,46 @@ def set_app(app_id: str, installation_id: str, private_key_pem: str) -> dict[str
                 "private_key_pem": private_key_pem,
                 "updated_at": state.utc_now(),
                 "validation": {"status": "not_checked"},
-            }
+            }, scope,
         )
-        reconcile(mint_fresh=True)
+        _refresh(scope, True, scope in active_scopes())
         return metadata()
 
 
-def delete() -> dict[str, Any]:
-    """Withdraw the working token first, then drop the stored credential:
-    the proxy stops injecting from the moment the row clears."""
+def delete(scope: str = "") -> dict[str, Any]:
     with _CREDENTIAL_LOCK:
-        state.save_proxy_github_token(None)
-        state.save_github_credential(None)
+        state.save_github_credential(None, scope)
         return metadata()
 
 
 def reconcile(mint_fresh: bool = False) -> None:
-    """Converge the proxy's working-token row: present exactly while GitHub
-    is enabled and a credential is stored, absent otherwise. The row is the
-    only copy of the working token — there is no separate mint cache to keep
-    in step. ``mint_fresh`` forces a new App-mode mint (credential changes
-    and any GitHub-integration change); the poller keeps the published
-    token until it nears expiry. Never raises: any failure records itself in
-    the credential's validation status, clears the working token (fail
-    closed), and the next poller cycle retries."""
+    """Refresh only active bindings. A rejected mint affects just its own scope."""
     with _CREDENTIAL_LOCK:
-        credential = state.read_github_credential()
-        if not credential or not _github_integration_enabled():
-            state.save_proxy_github_token(None)
-            return
-        try:
-            if credential.get("mode") == "pat":
-                state.save_proxy_github_token(_pat_token(credential))
-            else:
-                published = state.read_proxy_github_token_record()
-                if mint_fresh or published is None or _token_stale(published.get("expires_at")):
-                    token, expires_at = _mint_app_token(credential)
-                    state.save_proxy_github_token(token, expires_at)
-        except HelperError as exc:
-            state.set_github_credential_validation(
-                {"status": "error", "message": str(exc), "checked_at": state.utc_now()}
-            )
-            state.save_proxy_github_token(None)
-            return
-        state.set_github_credential_validation({"status": "ok", "checked_at": state.utc_now()})
+        active = active_scopes()
+        for scope in ["", *state.github_credential_scopes()]:
+            _refresh(scope, mint_fresh, scope in active)
+
+
+def _refresh(scope: str, mint_fresh: bool, enabled: bool) -> None:
+    credential = state.read_github_credential(scope)
+    if not credential or not enabled:
+        state.save_proxy_github_token(None, scope=scope)
+        return
+    try:
+        if credential.get("mode") == "pat":
+            state.save_proxy_github_token(_pat_token(credential), scope=scope)
+        else:
+            published = state.read_proxy_github_token_record(scope)
+            if mint_fresh or published is None or _token_stale(published.get("expires_at")):
+                token, expires_at = _mint_app_token(credential)
+                state.save_proxy_github_token(token, expires_at, scope)
+    except HelperError as exc:
+        state.save_proxy_github_token(None, scope=scope)
+        state.set_github_credential_validation(
+            {"status": "error", "message": str(exc), "checked_at": state.utc_now()}, scope
+        )
+        return
+    state.set_github_credential_validation({"status": "ok", "checked_at": state.utc_now()}, scope)
 
 
 def _pat_token(credential: dict[str, Any]) -> str:
@@ -169,10 +141,6 @@ def _run_helper_json(
 ) -> dict[str, Any]:
     """Compatibility seam for tests and callers that patch the mint helper."""
     return run_helper_json(command, payload, timeout=timeout)
-
-
-def _github_integration_enabled() -> bool:
-    return managed_integration("github").get("enabled") is True
 
 
 def _token_stale(expires_at: Any) -> bool:
